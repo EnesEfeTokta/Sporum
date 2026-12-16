@@ -1,0 +1,776 @@
+import React, { useMemo, useState, useEffect } from 'react';
+import {
+  Play,
+  Plus,
+  Trash2,
+  Check,
+  Clock,
+  History,
+  Save,
+  Sparkles,
+  Copy,
+  ChevronDown,
+  ChevronUp,
+  X,
+  Coffee,
+  Target,
+} from 'lucide-react';
+import type {
+  RoutineDay,
+  WorkoutExercise,
+  WorkoutLog,
+  WorkoutSet,
+} from '../types';
+import { formatFullDateTr, getTodayDateString } from '../utils/date';
+import { primeAudio } from '../utils/sound';
+import {
+  deleteWorkoutLog,
+  saveWorkoutLog,
+  seedDefaultRoutinesAndMeals,
+} from '../services/firestoreService';
+
+interface WorkoutScreenProps {
+  uid: string;
+  routines: RoutineDay[];
+  workouts: WorkoutLog[];
+  onStartRestTimer: () => void;
+}
+
+export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({
+  uid,
+  routines,
+  workouts,
+  onStartRestTimer,
+}) => {
+  const [activeRoutineName, setActiveRoutineName] = useState<string | null>(null);
+  const [activeDayOrder, setActiveDayOrder] = useState<number | undefined>(undefined);
+  const [activeIsRestDay, setActiveIsRestDay] = useState<boolean>(false);
+  const [workoutDate, setWorkoutDate] = useState<string>(getTodayDateString());
+  const [exercises, setExercises] = useState<WorkoutExercise[]>([]);
+  const [notes, setNotes] = useState('');
+  const [startedAt, setStartedAt] = useState<number | null>(null);
+  const [elapsedMinutes, setElapsedMinutes] = useState(0);
+  const [newExerciseName, setNewExerciseName] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [seeding, setSeeding] = useState(false);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [showHistory, setShowHistory] = useState(false);
+
+  // Determine the next dayOrder in the 6-day cycle
+  const nextDayOrder = useMemo(() => {
+    if (routines.length === 0) return 1;
+    const lastWithDay = workouts.find((w) => typeof w.dayOrder === 'number');
+    if (!lastWithDay || !lastWithDay.dayOrder) return routines[0].dayOrder;
+    const maxOrder = Math.max(...routines.map((r) => r.dayOrder));
+    return lastWithDay.dayOrder >= maxOrder ? 1 : lastWithDay.dayOrder + 1;
+  }, [routines, workouts]);
+
+  // Live elapsed workout duration
+  useEffect(() => {
+    if (!startedAt) return;
+    const update = () => {
+      setElapsedMinutes(Math.max(1, Math.round((Date.now() - startedAt) / 60000)));
+    };
+    update();
+    const id = window.setInterval(update, 15000);
+    return () => window.clearInterval(id);
+  }, [startedAt]);
+
+  // Build map of previous performance per exercise name -> array of sets from latest workout
+  const previousExerciseMap = useMemo(() => {
+    const map = new Map<string, WorkoutSet[]>();
+    for (const wo of workouts) {
+      for (const ex of wo.exercises) {
+        const key = ex.name.trim().toLowerCase();
+        if (!map.has(key)) {
+          const completedSets = ex.sets.filter(
+            (s) => s.completed || s.weight > 0 || s.reps > 0
+          );
+          if (completedSets.length > 0) {
+            map.set(key, completedSets);
+          }
+        }
+      }
+    }
+    return map;
+  }, [workouts]);
+
+  const startFromRoutine = (routine: RoutineDay) => {
+    const initialExercises: WorkoutExercise[] = routine.exercises.map((ex) => {
+      const prevSets = previousExerciseMap.get(ex.name.trim().toLowerCase());
+      const sets: WorkoutSet[] = Array.from({ length: ex.targetSets }, (_, idx) => {
+        const prev = prevSets?.[idx];
+        return {
+          setNumber: idx + 1,
+          weight: prev ? prev.weight : 0,
+          reps: prev ? prev.reps : 0,
+          rir: prev?.rir,
+          completed: false,
+        };
+      });
+      return {
+        muscleGroup: ex.muscleGroup,
+        name: ex.name,
+        targetSets: ex.targetSets,
+        targetReps: ex.targetReps,
+        sets,
+      };
+    });
+
+    setActiveRoutineName(routine.name);
+    setActiveDayOrder(routine.dayOrder);
+    setActiveIsRestDay(Boolean(routine.isRestDay));
+    setWorkoutDate(getTodayDateString());
+    setExercises(initialExercises);
+    setNotes(routine.isRestDay ? routine.notes ?? '' : '');
+    setStartedAt(Date.now());
+    setStatusMessage(null);
+  };
+
+  const startEmptyWorkout = () => {
+    setActiveRoutineName('Serbest Antrenman');
+    setActiveDayOrder(undefined);
+    setActiveIsRestDay(false);
+    setWorkoutDate(getTodayDateString());
+    setExercises([]);
+    setNotes('');
+    setStartedAt(Date.now());
+    setStatusMessage(null);
+  };
+
+  const handleSeedDefaults = async () => {
+    setSeeding(true);
+    try {
+      await seedDefaultRoutinesAndMeals(uid);
+      setStatusMessage('6 günlük Pull / Push / Dinlenme / Legs döngüsü yüklendi.');
+    } finally {
+      setSeeding(false);
+    }
+  };
+
+  const updateSet = (
+    exIdx: number,
+    setIdx: number,
+    patch: Partial<WorkoutSet>
+  ) => {
+    setExercises((prev) =>
+      prev.map((ex, i) => {
+        if (i !== exIdx) return ex;
+        return {
+          ...ex,
+          sets: ex.sets.map((s, j) => (j === setIdx ? { ...s, ...patch } : s)),
+        };
+      })
+    );
+  };
+
+  const toggleSetCompleted = (exIdx: number, setIdx: number) => {
+    primeAudio();
+    const current = exercises[exIdx]?.sets[setIdx];
+    const nextCompleted = !current?.completed;
+    updateSet(exIdx, setIdx, { completed: nextCompleted });
+    if (nextCompleted) {
+      onStartRestTimer();
+    }
+  };
+
+  const addSetToExercise = (exIdx: number) => {
+    setExercises((prev) =>
+      prev.map((ex, i) => {
+        if (i !== exIdx) return ex;
+        const last = ex.sets[ex.sets.length - 1];
+        return {
+          ...ex,
+          sets: [
+            ...ex.sets,
+            {
+              setNumber: ex.sets.length + 1,
+              weight: last ? last.weight : 0,
+              reps: last ? last.reps : 0,
+              completed: false,
+            },
+          ],
+        };
+      })
+    );
+  };
+
+  const removeSetFromExercise = (exIdx: number, setIdx: number) => {
+    setExercises((prev) =>
+      prev.map((ex, i) => {
+        if (i !== exIdx) return ex;
+        const filtered = ex.sets
+          .filter((_, j) => j !== setIdx)
+          .map((s, j) => ({ ...s, setNumber: j + 1 }));
+        return { ...ex, sets: filtered };
+      })
+    );
+  };
+
+  const addCustomExercise = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = newExerciseName.trim();
+    if (!trimmed) return;
+    const prevSets = previousExerciseMap.get(trimmed.toLowerCase());
+    setExercises((prev) => [
+      ...prev,
+      {
+        muscleGroup: 'Genel',
+        name: trimmed,
+        targetSets: 3,
+        targetReps: '8-12',
+        sets: [
+          {
+            setNumber: 1,
+            weight: prevSets?.[0]?.weight ?? 0,
+            reps: prevSets?.[0]?.reps ?? 0,
+            completed: false,
+          },
+        ],
+      },
+    ]);
+    setNewExerciseName('');
+  };
+
+  const removeExercise = (exIdx: number) => {
+    setExercises((prev) => prev.filter((_, i) => i !== exIdx));
+  };
+
+  const handleSaveWorkout = async () => {
+    if (!activeRoutineName) return;
+    setSaving(true);
+    try {
+      await saveWorkoutLog(uid, {
+        date: workoutDate,
+        ...(activeDayOrder !== undefined ? { dayOrder: activeDayOrder } : {}),
+        routineName: activeRoutineName,
+        durationMinutes: Math.max(1, elapsedMinutes),
+        notes: notes.trim(),
+        exercises,
+        createdAt: Date.now(),
+      });
+      setActiveRoutineName(null);
+      setActiveDayOrder(undefined);
+      setActiveIsRestDay(false);
+      setExercises([]);
+      setStartedAt(null);
+      setStatusMessage('Antrenman kaydedildi! Döngü bir sonraki güne ilerledi.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // --- Active Workout View ---
+  if (activeRoutineName !== null) {
+    const completedCount = exercises.reduce(
+      (acc, ex) => acc + ex.sets.filter((s) => s.completed).length,
+      0
+    );
+    const totalCount = exercises.reduce((acc, ex) => acc + ex.sets.length, 0);
+
+    return (
+      <div className="space-y-5 pb-28">
+        {/* Top Bar */}
+        <div className="rounded-2xl border border-zinc-800 bg-zinc-900/80 p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex-1 min-w-[200px]">
+              <div className="flex items-center gap-2">
+                {activeDayOrder !== undefined && (
+                  <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+                    {activeDayOrder}. Gün
+                  </span>
+                )}
+                <input
+                  type="text"
+                  value={activeRoutineName}
+                  onChange={(e) => setActiveRoutineName(e.target.value)}
+                  className="flex-1 bg-transparent text-xl font-bold text-white focus:outline-none border-b border-transparent focus:border-emerald-500 pb-0.5"
+                />
+              </div>
+              <div className="flex flex-wrap items-center gap-3 mt-1.5 text-xs text-zinc-400">
+                <span className="inline-flex items-center gap-1">
+                  <Clock className="w-3.5 h-3.5 text-emerald-400" />
+                  {elapsedMinutes} dk
+                </span>
+                {!activeIsRestDay && (
+                  <span>
+                    Set: {completedCount}/{totalCount}
+                  </span>
+                )}
+                <input
+                  type="date"
+                  value={workoutDate}
+                  onChange={(e) => setWorkoutDate(e.target.value)}
+                  className="bg-zinc-950 border border-zinc-800 rounded-lg px-2 py-1 text-xs text-zinc-300"
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveRoutineName(null);
+                  setStartedAt(null);
+                }}
+                className="min-h-[44px] px-3.5 rounded-xl border border-zinc-700 text-zinc-300 hover:bg-zinc-800 text-sm font-medium"
+              >
+                İptal
+              </button>
+              <button
+                type="button"
+                disabled={saving || (!activeIsRestDay && exercises.length === 0)}
+                onClick={handleSaveWorkout}
+                className="min-h-[44px] px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-zinc-950 font-semibold text-sm flex items-center gap-2"
+              >
+                <Save className="w-4 h-4" />
+                {saving ? 'Kaydediliyor...' : 'Bitir & Kaydet'}
+              </button>
+            </div>
+          </div>
+
+          <input
+            type="text"
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+            placeholder={
+              activeIsRestDay
+                ? 'Dinlenme günü notu (örn. 30 dk yürüyüş, mobilite/esneme)...'
+                : 'Antrenman notu (örn. enerji yüksek, son sette drop set)...'
+            }
+            className="w-full min-h-[44px] px-3.5 rounded-xl bg-zinc-950 border border-zinc-800 text-sm text-zinc-200 placeholder:text-zinc-600 focus:outline-none focus:border-emerald-500"
+          />
+        </div>
+
+        {activeIsRestDay ? (
+          <div className="rounded-2xl border border-sky-500/30 bg-sky-500/10 p-6 text-center space-y-2">
+            <Coffee className="w-10 h-10 text-sky-400 mx-auto" />
+            <h3 className="text-lg font-semibold text-white">Dinlenme &amp; Toparlanma Günü</h3>
+            <p className="text-sm text-zinc-300 max-w-md mx-auto">
+              Kasların büyümesi dinlenirken gerçekleşir. İstersen yukarıya hafif kardiyo veya esneme notu ekleyip günü tamamlayabilirsin.
+            </p>
+          </div>
+        ) : (
+          <>
+            {/* Exercises List */}
+            <div className="space-y-4">
+              {exercises.map((ex, exIdx) => {
+                const prevSets = previousExerciseMap.get(ex.name.trim().toLowerCase());
+                return (
+                  <div
+                    key={`${ex.name}-${exIdx}`}
+                    className="rounded-2xl border border-zinc-800 bg-zinc-900/70 p-4 space-y-3"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          {ex.muscleGroup && (
+                            <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-sky-500/15 text-sky-300 border border-sky-500/30">
+                              {ex.muscleGroup}
+                            </span>
+                          )}
+                          <h3 className="font-semibold text-base text-white">{ex.name}</h3>
+                        </div>
+                        {(ex.targetSets || ex.targetReps) && (
+                          <p className="text-xs text-emerald-400/90 font-medium inline-flex items-center gap-1">
+                            <Target className="w-3.5 h-3.5" />
+                            Hedef: {ex.targetSets ?? ex.sets.length} × {ex.targetReps || '8-12'}
+                          </p>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => removeExercise(exIdx)}
+                        className="min-h-[40px] min-w-[40px] rounded-lg text-zinc-500 hover:text-rose-400 hover:bg-zinc-800 flex items-center justify-center shrink-0"
+                        title="Hareketi Kaldır"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+
+                    {/* Column labels */}
+                    <div className="grid grid-cols-12 gap-2 text-[11px] font-medium text-zinc-500 px-1">
+                      <div className="col-span-1 text-center">#</div>
+                      <div className="col-span-4">Ağırlık (kg)</div>
+                      <div className="col-span-3">Tekrar</div>
+                      <div className="col-span-2">RIR</div>
+                      <div className="col-span-2 text-right">Tamam</div>
+                    </div>
+
+                    <div className="space-y-2.5">
+                      {ex.sets.map((set, setIdx) => {
+                        const prevSet =
+                          prevSets?.[setIdx] ?? prevSets?.[prevSets.length - 1];
+                        return (
+                          <div key={setIdx} className="space-y-1">
+                            {(prevSet || ex.sets.length > 1) && (
+                              <div className="flex items-center justify-between px-1">
+                                {prevSet ? (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      updateSet(exIdx, setIdx, {
+                                        weight: prevSet.weight,
+                                        reps: prevSet.reps,
+                                      })
+                                    }
+                                    className="inline-flex items-center gap-1.5 text-[11px] text-zinc-400 hover:text-emerald-400 bg-zinc-800/70 hover:bg-emerald-500/10 border border-zinc-700/60 rounded-full px-2.5 py-0.5 transition-colors"
+                                    title="Önceki değeri kopyala"
+                                  >
+                                    <Copy className="w-3 h-3" />
+                                    Önceki: {prevSet.weight}kg × {prevSet.reps}
+                                  </button>
+                                ) : (
+                                  <span />
+                                )}
+                                {ex.sets.length > 1 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => removeSetFromExercise(exIdx, setIdx)}
+                                    className="text-[11px] text-zinc-600 hover:text-rose-400 px-1"
+                                  >
+                                    Seti sil
+                                  </button>
+                                )}
+                              </div>
+                            )}
+
+                            <div
+                              className={`grid grid-cols-12 gap-2 items-center rounded-xl p-1.5 transition-colors ${
+                                set.completed
+                                  ? 'bg-emerald-500/10 border border-emerald-500/30'
+                                  : 'bg-zinc-950/60 border border-zinc-800/80'
+                              }`}
+                            >
+                              <div className="col-span-1 text-center text-xs font-bold text-zinc-400">
+                                {set.setNumber}
+                              </div>
+
+                              <div className="col-span-4">
+                                <input
+                                  type="number"
+                                  inputMode="decimal"
+                                  step="0.5"
+                                  min="0"
+                                  value={set.weight || ''}
+                                  placeholder="0"
+                                  onChange={(e) =>
+                                    updateSet(exIdx, setIdx, {
+                                      weight: parseFloat(e.target.value) || 0,
+                                    })
+                                  }
+                                  className="w-full min-h-[44px] px-2.5 rounded-lg bg-zinc-900 border border-zinc-800 text-center text-sm font-semibold text-white focus:outline-none focus:border-emerald-500"
+                                />
+                              </div>
+
+                              <div className="col-span-3">
+                                <input
+                                  type="number"
+                                  inputMode="numeric"
+                                  min="0"
+                                  value={set.reps || ''}
+                                  placeholder="0"
+                                  onChange={(e) =>
+                                    updateSet(exIdx, setIdx, {
+                                      reps: parseInt(e.target.value, 10) || 0,
+                                    })
+                                  }
+                                  className="w-full min-h-[44px] px-2 rounded-lg bg-zinc-900 border border-zinc-800 text-center text-sm font-semibold text-white focus:outline-none focus:border-emerald-500"
+                                />
+                              </div>
+
+                              <div className="col-span-2">
+                                <input
+                                  type="number"
+                                  inputMode="numeric"
+                                  min="0"
+                                  max="10"
+                                  value={set.rir ?? ''}
+                                  placeholder="-"
+                                  onChange={(e) =>
+                                    updateSet(exIdx, setIdx, {
+                                      rir:
+                                        e.target.value === ''
+                                          ? undefined
+                                          : parseInt(e.target.value, 10),
+                                    })
+                                  }
+                                  className="w-full min-h-[44px] px-1 rounded-lg bg-zinc-900 border border-zinc-800 text-center text-sm text-zinc-300 focus:outline-none focus:border-emerald-500"
+                                />
+                              </div>
+
+                              <div className="col-span-2 flex justify-end">
+                                <button
+                                  type="button"
+                                  onClick={() => toggleSetCompleted(exIdx, setIdx)}
+                                  className={`min-h-[44px] w-full rounded-lg flex items-center justify-center font-semibold transition-all ${
+                                    set.completed
+                                      ? 'bg-emerald-500 text-zinc-950 shadow-sm'
+                                      : 'bg-zinc-800 hover:bg-zinc-700 text-zinc-400'
+                                  }`}
+                                  aria-label="Seti tamamla"
+                                >
+                                  <Check className="w-5 h-5" />
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => addSetToExercise(exIdx)}
+                      className="w-full min-h-[44px] rounded-xl border border-dashed border-zinc-700 hover:border-emerald-500/50 text-zinc-400 hover:text-emerald-400 text-sm font-medium flex items-center justify-center gap-1.5 transition-colors"
+                    >
+                      <Plus className="w-4 h-4" />
+                      Set Ekle
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Add Custom Exercise */}
+            <form
+              onSubmit={addCustomExercise}
+              className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-3 flex gap-2"
+            >
+              <input
+                type="text"
+                value={newExerciseName}
+                onChange={(e) => setNewExerciseName(e.target.value)}
+                placeholder="Ekstra hareket ekle (örn. Cable Fly)..."
+                className="flex-1 min-h-[44px] px-3.5 rounded-xl bg-zinc-950 border border-zinc-800 text-sm text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:border-emerald-500"
+              />
+              <button
+                type="submit"
+                className="min-h-[44px] px-4 rounded-xl bg-sky-500 hover:bg-sky-400 text-zinc-950 font-semibold text-sm flex items-center gap-1.5 shrink-0"
+              >
+                <Plus className="w-4 h-4" />
+                Ekle
+              </button>
+            </form>
+          </>
+        )}
+      </div>
+    );
+  }
+
+  // --- 6-Day Cycle Selection & History View ---
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-2xl font-bold tracking-tight text-white">Antrenman Döngüsü</h2>
+          <p className="text-sm text-zinc-400">
+            6 günlük programında sıradaki gün otomatik olarak öne çıkarılır.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={startEmptyWorkout}
+          className="min-h-[44px] px-4 rounded-xl bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-sm font-medium text-white flex items-center gap-2"
+        >
+          <Plus className="w-4 h-4 text-emerald-400" />
+          Serbest Antrenman
+        </button>
+      </div>
+
+      {statusMessage && (
+        <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-300 flex items-center justify-between">
+          <span>{statusMessage}</span>
+          <button type="button" onClick={() => setStatusMessage(null)}>
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
+      {routines.length === 0 ? (
+        <div className="rounded-2xl border border-zinc-800 bg-zinc-900/70 p-6 text-center space-y-4">
+          <Sparkles className="w-10 h-10 text-emerald-400 mx-auto" />
+          <div className="space-y-1">
+            <h3 className="text-lg font-semibold text-white">Henüz Program Yüklenmemiş</h3>
+            <p className="text-sm text-zinc-400 max-w-md mx-auto">
+              6 günlük Pull 1 / Push 1 / Dinlenme / Pull 2 / Push 2 / Legs döngünü ve sabit öğünlerini tek tıkla yükleyebilirsin.
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={seeding}
+            onClick={handleSeedDefaults}
+            className="min-h-[48px] px-6 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-semibold text-sm inline-flex items-center gap-2"
+          >
+            <Sparkles className="w-4 h-4" />
+            {seeding ? 'Yükleniyor...' : '6 Günlük Programı Yükle'}
+          </button>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+          {routines.map((routine) => {
+            const isNext = routine.dayOrder === nextDayOrder;
+            return (
+              <div
+                key={routine.id}
+                className={`rounded-2xl border p-4 flex flex-col justify-between gap-4 transition-all ${
+                  isNext
+                    ? 'border-emerald-500/70 bg-emerald-950/20 shadow-lg shadow-emerald-950/30 ring-1 ring-emerald-500/30'
+                    : 'border-zinc-800 bg-zinc-900/70 hover:border-zinc-700'
+                }`}
+              >
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-zinc-400">
+                      {routine.dayOrder}. Gün
+                    </span>
+                    {isNext && (
+                      <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-emerald-500 text-zinc-950">
+                        Sıradaki Gün
+                      </span>
+                    )}
+                  </div>
+
+                  <h3 className="font-bold text-lg text-white leading-snug">
+                    {routine.name}
+                  </h3>
+
+                  {routine.isRestDay ? (
+                    <p className="text-xs text-sky-300/90 flex items-start gap-2">
+                      <Coffee className="w-4 h-4 shrink-0 mt-0.5" />
+                      <span>
+                        {routine.notes ||
+                          'Dinlenme ve toparlanma günü (isteğe bağlı hafif kardiyo/esneme).'}
+                      </span>
+                    </p>
+                  ) : (
+                    <ul className="space-y-1.5 text-xs text-zinc-400">
+                      {routine.exercises.map((ex, idx) => (
+                        <li
+                          key={idx}
+                          className="flex items-center justify-between gap-2"
+                        >
+                          <span className="truncate">
+                            <span className="text-sky-400/90 font-medium">
+                              {ex.muscleGroup}
+                            </span>{' '}
+                            • {ex.name}
+                          </span>
+                          <span className="text-zinc-500 shrink-0">
+                            {ex.targetSets}×{ex.targetReps}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => startFromRoutine(routine)}
+                  className={`w-full min-h-[44px] rounded-xl font-semibold text-sm flex items-center justify-center gap-2 transition-colors ${
+                    isNext
+                      ? 'bg-emerald-500 hover:bg-emerald-400 text-zinc-950'
+                      : 'bg-zinc-800 hover:bg-zinc-700 text-white'
+                  }`}
+                >
+                  {routine.isRestDay ? (
+                    <>
+                      <Check className="w-4 h-4" />
+                      Dinlenme Gününü İşle
+                    </>
+                  ) : (
+                    <>
+                      <Play className="w-4 h-4 fill-current" />
+                      Antrenmanı Başlat
+                    </>
+                  )}
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Recent Workouts */}
+      <div className="rounded-2xl border border-zinc-800 bg-zinc-900/50 overflow-hidden">
+        <button
+          type="button"
+          onClick={() => setShowHistory((s) => !s)}
+          className="w-full min-h-[52px] px-4 flex items-center justify-between text-left hover:bg-zinc-800/40 transition-colors"
+        >
+          <div className="flex items-center gap-2.5">
+            <History className="w-5 h-5 text-sky-400" />
+            <span className="font-semibold text-white">
+              Tamamlanan Antrenmanlar ({workouts.length})
+            </span>
+          </div>
+          {showHistory ? (
+            <ChevronUp className="w-5 h-5 text-zinc-400" />
+          ) : (
+            <ChevronDown className="w-5 h-5 text-zinc-400" />
+          )}
+        </button>
+
+        {showHistory && (
+          <div className="border-t border-zinc-800 divide-y divide-zinc-800/80">
+            {workouts.length === 0 ? (
+              <p className="p-4 text-sm text-zinc-500">Henüz kayıtlı antrenman yok.</p>
+            ) : (
+              workouts.slice(0, 20).map((wo) => {
+                const totalVol = wo.exercises.reduce(
+                  (acc, ex) =>
+                    acc +
+                    ex.sets
+                      .filter((s) => s.completed)
+                      .reduce((sAcc, s) => sAcc + s.weight * s.reps, 0),
+                  0
+                );
+                return (
+                  <div
+                    key={wo.id}
+                    className="p-4 flex items-start justify-between gap-3 hover:bg-zinc-900/80"
+                  >
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        {wo.dayOrder && (
+                          <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-zinc-800 text-zinc-300">
+                            {wo.dayOrder}. Gün
+                          </span>
+                        )}
+                        <span className="font-semibold text-white">{wo.routineName}</span>
+                        <span className="text-xs text-zinc-400">
+                          {formatFullDateTr(wo.date)}
+                        </span>
+                      </div>
+                      <p className="text-xs text-zinc-400">
+                        {wo.exercises.length} hareket • {wo.durationMinutes} dk
+                        {totalVol > 0 && (
+                          <>
+                            {' • Toplam Hacim: '}
+                            <span className="text-emerald-400 font-medium">
+                              {totalVol.toLocaleString('tr-TR')} kg
+                            </span>
+                          </>
+                        )}
+                      </p>
+                      {wo.notes && <p className="text-xs text-zinc-500 italic">"{wo.notes}"</p>}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => deleteWorkoutLog(uid, wo.id)}
+                      className="min-h-[40px] min-w-[40px] rounded-lg text-zinc-500 hover:text-rose-400 hover:bg-zinc-800 flex items-center justify-center shrink-0"
+                      title="Antrenmanı Sil"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};

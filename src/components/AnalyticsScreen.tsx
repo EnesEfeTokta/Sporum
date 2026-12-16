@@ -1,0 +1,309 @@
+import React, { useMemo, useState, useEffect } from 'react';
+import {
+  ResponsiveContainer,
+  LineChart,
+  Line,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  ComposedChart,
+  Bar,
+  Legend,
+} from 'recharts';
+import { TrendingUp, Scale, Dumbbell } from 'lucide-react';
+import type { NutritionLog, WorkoutLog } from '../types';
+import { formatShortDateTr } from '../utils/date';
+
+interface AnalyticsScreenProps {
+  workouts: WorkoutLog[];
+  nutritionLogs: Record<string, NutritionLog>;
+}
+
+export const AnalyticsScreen: React.FC<AnalyticsScreenProps> = ({
+  workouts,
+  nutritionLogs,
+}) => {
+  // Unique exercise names across all workouts
+  const exerciseNames = useMemo(() => {
+    const set = new Set<string>();
+    workouts.forEach((wo) => {
+      wo.exercises.forEach((ex) => {
+        if (ex.name.trim()) set.add(ex.name.trim());
+      });
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'tr'));
+  }, [workouts]);
+
+  const [selectedExercise, setSelectedExercise] = useState<string>('');
+
+  useEffect(() => {
+    if (!selectedExercise && exerciseNames.length > 0) {
+      setSelectedExercise(exerciseNames[0]);
+    }
+  }, [exerciseNames, selectedExercise]);
+
+  // Exercise progression data (chronological)
+  const exerciseSeries = useMemo(() => {
+    if (!selectedExercise) return [];
+    const target = selectedExercise.toLowerCase();
+    const sorted = [...workouts].sort((a, b) => a.date.localeCompare(b.date));
+
+    const points: {
+      date: string;
+      label: string;
+      maxWeight: number;
+      estimated1RM: number;
+      totalVolume: number;
+    }[] = [];
+
+    for (const wo of sorted) {
+      const matching = wo.exercises.filter(
+        (ex) => ex.name.trim().toLowerCase() === target
+      );
+      if (matching.length === 0) continue;
+
+      let maxWeight = 0;
+      let best1RM = 0;
+      let totalVolume = 0;
+
+      for (const ex of matching) {
+        for (const s of ex.sets) {
+          if (!s.completed && s.weight === 0) continue;
+          if (s.weight > maxWeight) maxWeight = s.weight;
+          // Epley formula: weight * (1 + reps / 30)
+          const est1rm =
+            s.reps > 0 ? Math.round(s.weight * (1 + s.reps / 30) * 10) / 10 : s.weight;
+          if (est1rm > best1RM) best1RM = est1rm;
+          totalVolume += s.weight * s.reps;
+        }
+      }
+
+      if (maxWeight > 0 || totalVolume > 0) {
+        points.push({
+          date: wo.date,
+          label: formatShortDateTr(wo.date),
+          maxWeight,
+          estimated1RM: best1RM,
+          totalVolume: Math.round(totalVolume),
+        });
+      }
+    }
+
+    return points;
+  }, [workouts, selectedExercise]);
+
+  // Weight & Calorie correlation data
+  const weightCalorieSeries = useMemo(() => {
+    return Object.values(nutritionLogs)
+      .sort((a, b) => a.date.localeCompare(b.date))
+      .map((log) => {
+        const calories = (log.meals ?? []).reduce((sum, m) => sum + m.calories, 0);
+        return {
+          date: log.date,
+          label: formatShortDateTr(log.date),
+          calories: calories > 0 ? calories : null,
+          bodyWeight: log.bodyWeight ?? null,
+        };
+      })
+      .filter((p) => p.calories !== null || p.bodyWeight !== null);
+  }, [nutritionLogs]);
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h2 className="text-2xl font-bold tracking-tight text-white">Analiz &amp; Grafikler</h2>
+        <p className="text-sm text-zinc-400">
+          Güç artışını, tahmini 1RM değerini ve kalori-kilo korelasyonunu izle.
+        </p>
+      </div>
+
+      {/* Exercise Progress Section */}
+      <div className="rounded-2xl border border-zinc-800 bg-zinc-900/75 p-4 sm:p-5 space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <Dumbbell className="w-5 h-5 text-emerald-400" />
+            <h3 className="font-semibold text-base text-white">Hareket Gelişimi</h3>
+          </div>
+
+          <select
+            value={selectedExercise}
+            onChange={(e) => setSelectedExercise(e.target.value)}
+            disabled={exerciseNames.length === 0}
+            className="min-h-[44px] px-3.5 rounded-xl bg-zinc-950 border border-zinc-800 text-sm text-zinc-100 focus:outline-none focus:border-emerald-500 min-w-[220px]"
+          >
+            {exerciseNames.length === 0 ? (
+              <option value="">Henüz antrenman kaydı yok</option>
+            ) : (
+              exerciseNames.map((name) => (
+                <option key={name} value={name}>
+                  {name}
+                </option>
+              ))
+            )}
+          </select>
+        </div>
+
+        {exerciseSeries.length === 0 ? (
+          <div className="py-12 text-center text-sm text-zinc-500">
+            Seçili hareket için henüz yeterli antrenman verisi bulunmuyor.
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+            {/* Max Weight & Estimated 1RM */}
+            <div className="rounded-xl bg-zinc-950/60 border border-zinc-800/80 p-3.5 space-y-2">
+              <div className="flex items-center justify-between">
+                <p className="text-xs font-semibold text-zinc-300">
+                  Maksimum Ağırlık &amp; Tahmini 1RM (kg)
+                </p>
+                <span className="text-[11px] text-zinc-500">Epley Formülü</span>
+              </div>
+              <div className="h-64 w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <LineChart data={exerciseSeries}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#27272a" />
+                    <XAxis dataKey="label" stroke="#71717a" fontSize={11} />
+                    <YAxis stroke="#71717a" fontSize={11} width={40} />
+                    <Tooltip
+                      contentStyle={{
+                        backgroundColor: '#18181b',
+                        borderColor: '#27272a',
+                        borderRadius: '0.75rem',
+                        fontSize: '12px',
+                      }}
+                    />
+                    <Legend wrapperStyle={{ fontSize: '11px' }} />
+                    <Line
+                      type="monotone"
+                      dataKey="maxWeight"
+                      name="Maks. Ağırlık (kg)"
+                      stroke="#10b981"
+                      strokeWidth={2.5}
+                      dot={{ r: 4 }}
+                    />
+                    <Line
+                      type="monotone"
+                      dataKey="estimated1RM"
+                      name="Tahmini 1RM (kg)"
+                      stroke="#38bdf8"
+                      strokeWidth={2.5}
+                      strokeDasharray="4 4"
+                      dot={{ r: 4 }}
+                    />
+                  </LineChart>
+                </ResponsiveContainer>
+              </div>
+            </div>
+
+            {/* Total Volume */}
+            <div className="rounded-xl bg-zinc-950/60 border border-zinc-800/80 p-3.5 space-y-2">
+              <div className="flex items-center justify-between">
+                <p className="text-xs font-semibold text-zinc-300 flex items-center gap-1.5">
+                  <TrendingUp className="w-3.5 h-3.5 text-amber-400" />
+                  Toplam Antrenman Hacmi (kg)
+                </p>
+                <span className="text-[11px] text-zinc-500">Set × Tekrar × Ağırlık</span>
+              </div>
+              <div className="h-64 w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <LineChart data={exerciseSeries}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#27272a" />
+                    <XAxis dataKey="label" stroke="#71717a" fontSize={11} />
+                    <YAxis stroke="#71717a" fontSize={11} width={48} />
+                    <Tooltip
+                      contentStyle={{
+                        backgroundColor: '#18181b',
+                        borderColor: '#27272a',
+                        borderRadius: '0.75rem',
+                        fontSize: '12px',
+                      }}
+                    />
+                    <Legend wrapperStyle={{ fontSize: '11px' }} />
+                    <Line
+                      type="monotone"
+                      dataKey="totalVolume"
+                      name="Toplam Hacim (kg)"
+                      stroke="#f59e0b"
+                      strokeWidth={2.5}
+                      dot={{ r: 4 }}
+                    />
+                  </LineChart>
+                </ResponsiveContainer>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Weight & Calorie Correlation Chart */}
+      <div className="rounded-2xl border border-zinc-800 bg-zinc-900/75 p-4 sm:p-5 space-y-4">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <Scale className="w-5 h-5 text-sky-400" />
+            <h3 className="font-semibold text-base text-white">
+              Kilo &amp; Kalori Korelasyon Grafiği
+            </h3>
+          </div>
+          <span className="text-xs text-zinc-500">Çift Eksenli Trend</span>
+        </div>
+
+        {weightCalorieSeries.length === 0 ? (
+          <div className="py-12 text-center text-sm text-zinc-500">
+            Henüz beslenme veya sabah kilosu kaydı bulunmuyor.
+          </div>
+        ) : (
+          <div className="h-72 w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <ComposedChart data={weightCalorieSeries}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#27272a" />
+                <XAxis dataKey="label" stroke="#71717a" fontSize={11} />
+                <YAxis
+                  yAxisId="left"
+                  stroke="#10b981"
+                  fontSize={11}
+                  width={48}
+                  domain={[0, 'auto']}
+                />
+                <YAxis
+                  yAxisId="right"
+                  orientation="right"
+                  stroke="#38bdf8"
+                  fontSize={11}
+                  width={42}
+                  domain={['dataMin - 2', 'dataMax + 2']}
+                />
+                <Tooltip
+                  contentStyle={{
+                    backgroundColor: '#18181b',
+                    borderColor: '#27272a',
+                    borderRadius: '0.75rem',
+                    fontSize: '12px',
+                  }}
+                />
+                <Legend wrapperStyle={{ fontSize: '11px' }} />
+                <Bar
+                  yAxisId="left"
+                  dataKey="calories"
+                  name="Kalori (kcal)"
+                  fill="#10b981"
+                  fillOpacity={0.35}
+                  radius={[4, 4, 0, 0]}
+                />
+                <Line
+                  yAxisId="right"
+                  type="monotone"
+                  dataKey="bodyWeight"
+                  name="Vücut Ağırlığı (kg)"
+                  stroke="#38bdf8"
+                  strokeWidth={2.5}
+                  connectNulls
+                  dot={{ r: 4 }}
+                />
+              </ComposedChart>
+            </ResponsiveContainer>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
