@@ -29,18 +29,25 @@ import type {
 
 export function subscribeRoutines(
   uid: string,
-  onData: (routines: RoutineDay[]) => void
+  onData: (routines: RoutineDay[]) => void,
+  onError?: (err: Error) => void
 ): Unsubscribe {
   const q = query(collection(db, 'users', uid, 'routines'));
-  return onSnapshot(q, (snap) => {
-    const list: RoutineDay[] = [];
-    snap.forEach((docSnap) => {
-      const data = docSnap.data() as Omit<RoutineDay, 'id'>;
-      list.push({ ...data, id: docSnap.id });
-    });
-    list.sort((a, b) => a.dayOrder - b.dayOrder);
-    onData(list);
-  });
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list: RoutineDay[] = [];
+      snap.forEach((docSnap) => {
+        const data = docSnap.data() as Omit<RoutineDay, 'id'>;
+        list.push({ ...data, id: docSnap.id });
+      });
+      list.sort((a, b) => a.dayOrder - b.dayOrder);
+      onData(list);
+    },
+    (error) => {
+      if (onError) onError(error);
+    }
+  );
 }
 
 export function subscribeMealTemplates(

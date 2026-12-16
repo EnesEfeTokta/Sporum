@@ -46,6 +46,7 @@ export const App: React.FC = () => {
 
   // Rest timer trigger
   const [restTimerTrigger, setRestTimerTrigger] = useState(0);
+  const [syncError, setSyncError] = useState<string | null>(null);
 
   useEffect(() => {
     const onOnline = () => setIsOffline(false);
@@ -69,11 +70,17 @@ export const App: React.FC = () => {
   useEffect(() => {
     if (!user) return;
     const uid = user.uid;
+    setSyncError(null);
 
     // Seed 6-day routines & fixed meals on first login if empty
-    ensureInitialSeed(uid).catch(() => {});
+    ensureInitialSeed(uid).catch((err: unknown) => {
+      const msg = err instanceof Error ? err.message : 'Firestore bağlantı hatası.';
+      setSyncError(msg);
+    });
 
-    const unsubRoutines = subscribeRoutines(uid, setRoutines);
+    const unsubRoutines = subscribeRoutines(uid, setRoutines, (err) => {
+      setSyncError(err.message);
+    });
     const unsubMeals = subscribeMealTemplates(uid, setMealTemplates);
     const unsubWorkouts = subscribeWorkouts(uid, setWorkouts);
     const unsubNutrition = subscribeNutritionLogs(uid, setNutritionLogs);
@@ -112,6 +119,13 @@ export const App: React.FC = () => {
       isOffline={isOffline}
       onSignOut={handleSignOut}
     >
+      {syncError && (
+        <div className="mb-4 rounded-xl border border-rose-500/40 bg-rose-500/10 p-3.5 text-xs sm:text-sm text-rose-200">
+          <p className="font-semibold">Firestore Erişim / Senkronizasyon Hatası</p>
+          <p className="mt-1 text-rose-200/80">{syncError}</p>
+        </div>
+      )}
+
       {activeTab === 'workout' && (
         <WorkoutScreen
           uid={user.uid}
