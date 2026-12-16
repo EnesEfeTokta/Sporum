@@ -117,13 +117,17 @@ export const NutritionScreen: React.FC<NutritionScreenProps> = ({
     const trimmed = mealName.trim();
     if (!trimmed) return;
     const mult = Math.max(0.1, parseFloat(portionMultiplier) || 1);
-    const p = Math.round((parseFloat(mealProtein) || 0) * mult);
-    const c = Math.round((parseFloat(mealCarbs) || 0) * mult);
-    const f = Math.round((parseFloat(mealFat) || 0) * mult);
+    const baseP = parseFloat(mealProtein) || 0;
+    const baseC = parseFloat(mealCarbs) || 0;
+    const baseF = parseFloat(mealFat) || 0;
     const rawCal = parseFloat(mealCalories);
-    const cal = Math.round(
-      (!isNaN(rawCal) && rawCal > 0 ? rawCal : p * 4 + c * 4 + f * 9) * mult
-    );
+    const baseCal =
+      !isNaN(rawCal) && rawCal > 0 ? rawCal : baseP * 4 + baseC * 4 + baseF * 9;
+
+    const p = Math.round(baseP * mult);
+    const c = Math.round(baseC * mult);
+    const f = Math.round(baseF * mult);
+    const cal = Math.round(baseCal * mult);
 
     const newEntry: MealEntry = {
       id: `meal_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
