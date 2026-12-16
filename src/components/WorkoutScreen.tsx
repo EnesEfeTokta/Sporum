@@ -56,6 +56,69 @@ export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [showHistory, setShowHistory] = useState(false);
 
+  const draftStorageKey = `sporum_active_workout_${uid}`;
+
+  // Restore in-progress workout draft if phone/browser closed unexpectedly
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(draftStorageKey);
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as {
+        activeRoutineName: string;
+        activeDayOrder?: number;
+        activeIsRestDay?: boolean;
+        workoutDate: string;
+        exercises: WorkoutExercise[];
+        notes: string;
+        startedAt: number | null;
+      };
+      if (parsed.activeRoutineName) {
+        setActiveRoutineName(parsed.activeRoutineName);
+        setActiveDayOrder(parsed.activeDayOrder);
+        setActiveIsRestDay(Boolean(parsed.activeIsRestDay));
+        setWorkoutDate(parsed.workoutDate || getTodayDateString());
+        setExercises(parsed.exercises || []);
+        setNotes(parsed.notes || '');
+        setStartedAt(parsed.startedAt || Date.now());
+      }
+    } catch {
+      // Ignore malformed draft
+    }
+  }, [draftStorageKey]);
+
+  // Auto-save in-progress workout draft on every change
+  useEffect(() => {
+    try {
+      if (activeRoutineName === null) {
+        localStorage.removeItem(draftStorageKey);
+      } else {
+        localStorage.setItem(
+          draftStorageKey,
+          JSON.stringify({
+            activeRoutineName,
+            activeDayOrder,
+            activeIsRestDay,
+            workoutDate,
+            exercises,
+            notes,
+            startedAt,
+          })
+        );
+      }
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [
+    draftStorageKey,
+    activeRoutineName,
+    activeDayOrder,
+    activeIsRestDay,
+    workoutDate,
+    exercises,
+    notes,
+    startedAt,
+  ]);
+
   // Determine the next dayOrder in the 6-day cycle
   const nextDayOrder = useMemo(() => {
     if (routines.length === 0) return 1;

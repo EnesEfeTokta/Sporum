@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowUp,
   ArrowDown,
@@ -40,6 +40,11 @@ export const ProgramEditorScreen: React.FC<ProgramEditorScreenProps> = ({
   const [saving, setSaving] = useState(false);
   const [savedToast, setSavedToast] = useState(false);
 
+  const autoSaveTimerRef = useRef<number | null>(null);
+  const dirtyRef = useRef<boolean>(false);
+  const latestDraftRef = useRef<RoutineDay | null>(null);
+  latestDraftRef.current = draft;
+
   // New exercise form
   const [newMuscle, setNewMuscle] = useState('Sırt');
   const [newName, setNewName] = useState('');
@@ -52,6 +57,7 @@ export const ProgramEditorScreen: React.FC<ProgramEditorScreenProps> = ({
       setDraft(null);
       return;
     }
+    if (dirtyRef.current) return;
     const exists = routines.find((r) => r.id === selectedDayId);
     const target = exists ?? routines[0];
     setSelectedDayId(target.id);
@@ -62,6 +68,11 @@ export const ProgramEditorScreen: React.FC<ProgramEditorScreenProps> = ({
   }, [routines, selectedDayId]);
 
   const persistRoutine = async (nextRoutine: RoutineDay) => {
+    if (autoSaveTimerRef.current) {
+      window.clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
+    }
+    dirtyRef.current = false;
     setSaving(true);
     try {
       await saveRoutineDay(uid, nextRoutine);
@@ -72,7 +83,40 @@ export const ProgramEditorScreen: React.FC<ProgramEditorScreenProps> = ({
     }
   };
 
+  const scheduleAutoSave = (nextRoutine: RoutineDay) => {
+    dirtyRef.current = true;
+    if (autoSaveTimerRef.current) {
+      window.clearTimeout(autoSaveTimerRef.current);
+    }
+    autoSaveTimerRef.current = window.setTimeout(() => {
+      persistRoutine(nextRoutine);
+    }, 450);
+  };
+
+  // Flush pending edits if phone/tab goes to background or closes
+  useEffect(() => {
+    const flush = () => {
+      if (dirtyRef.current && latestDraftRef.current) {
+        persistRoutine(latestDraftRef.current);
+      }
+    };
+    window.addEventListener('pagehide', flush);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') flush();
+    });
+    return () => {
+      window.removeEventListener('pagehide', flush);
+      if (autoSaveTimerRef.current) {
+        window.clearTimeout(autoSaveTimerRef.current);
+      }
+    };
+  }, [uid]);
+
   const handleSelectDay = (day: RoutineDay) => {
+    if (dirtyRef.current && latestDraftRef.current) {
+      persistRoutine(latestDraftRef.current);
+    }
+    dirtyRef.current = false;
     setSelectedDayId(day.id);
     setDraft({
       ...day,
@@ -85,12 +129,14 @@ export const ProgramEditorScreen: React.FC<ProgramEditorScreenProps> = ({
     patch: Partial<RoutineExercise>
   ) => {
     if (!draft) return;
-    setDraft({
+    const nextRoutine: RoutineDay = {
       ...draft,
       exercises: draft.exercises.map((ex, i) =>
         i === idx ? { ...ex, ...patch } : ex
       ),
-    });
+    };
+    setDraft(nextRoutine);
+    scheduleAutoSave(nextRoutine);
   };
 
   const moveExercise = async (idx: number, direction: -1 | 1) => {
@@ -204,7 +250,11 @@ export const ProgramEditorScreen: React.FC<ProgramEditorScreenProps> = ({
                 <input
                   type="text"
                   value={draft.name}
-                  onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+                  onChange={(e) => {
+                    const next = { ...draft, name: e.target.value };
+                    setDraft(next);
+                    scheduleAutoSave(next);
+                  }}
                   className="w-full min-h-[44px] px-3.5 rounded-xl bg-zinc-950 border border-zinc-800 text-sm font-semibold text-white focus:outline-none focus:border-emerald-500"
                 />
               </div>
@@ -214,9 +264,11 @@ export const ProgramEditorScreen: React.FC<ProgramEditorScreenProps> = ({
                   <input
                     type="checkbox"
                     checked={Boolean(draft.isRestDay)}
-                    onChange={(e) =>
-                      setDraft({ ...draft, isRestDay: e.target.checked })
-                    }
+                    onChange={(e) => {
+                      const next = { ...draft, isRestDay: e.target.checked };
+                      setDraft(next);
+                      persistRoutine(next);
+                    }}
                     className="accent-emerald-500 w-4 h-4"
                   />
                   Dinlenme Günü
@@ -242,7 +294,11 @@ export const ProgramEditorScreen: React.FC<ProgramEditorScreenProps> = ({
                 <input
                   type="text"
                   value={draft.notes ?? ''}
-                  onChange={(e) => setDraft({ ...draft, notes: e.target.value })}
+                  onChange={(e) => {
+                    const next = { ...draft, notes: e.target.value };
+                    setDraft(next);
+                    scheduleAutoSave(next);
+                  }}
                   placeholder="Örn. 30 dk yürüyüş veya esneme..."
                   className="w-full min-h-[44px] px-3.5 rounded-xl bg-zinc-950 border border-zinc-800 text-sm text-zinc-200"
                 />
