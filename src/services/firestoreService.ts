@@ -20,6 +20,7 @@ import type {
   MealEntry,
   MealTemplate,
   NutritionLog,
+  ProgressPhotoEntry,
   RoutineDay,
   UserPreferences,
   WorkoutLog,
@@ -253,17 +254,60 @@ export async function savePreferences(
   await setDoc(ref, prefs, { merge: true });
 }
 
+// --- Progress Photos CRUD ---
+
+export function subscribeProgressPhotos(
+  uid: string,
+  onData: (entries: ProgressPhotoEntry[]) => void
+): Unsubscribe {
+  const q = query(
+    collection(db, 'users', uid, 'progress_photos'),
+    orderBy('date', 'desc')
+  );
+  return onSnapshot(q, (snap) => {
+    const list: ProgressPhotoEntry[] = [];
+    snap.forEach((docSnap) => {
+      const data = docSnap.data() as Omit<ProgressPhotoEntry, 'id'>;
+      list.push({ ...data, id: docSnap.id });
+    });
+    onData(list);
+  });
+}
+
+export async function saveProgressPhotoEntry(
+  uid: string,
+  entry: ProgressPhotoEntry
+): Promise<void> {
+  const ref = doc(db, 'users', uid, 'progress_photos', entry.id);
+  const { id: _ignored, ...payload } = entry;
+  await setDoc(ref, { ...payload, updatedAt: Date.now() });
+}
+
+export async function deleteProgressPhotoEntry(
+  uid: string,
+  entryId: string
+): Promise<void> {
+  await deleteDoc(doc(db, 'users', uid, 'progress_photos', entryId));
+}
+
 // --- JSON Export ---
 
 export async function exportAllUserData(uid: string): Promise<string> {
-  const [routinesSnap, mealTemplatesSnap, workoutsSnap, nutritionSnap, settingsSnap] =
-    await Promise.all([
-      getDocs(collection(db, 'users', uid, 'routines')),
-      getDocs(collection(db, 'users', uid, 'meal_templates')),
-      getDocs(collection(db, 'users', uid, 'workouts')),
-      getDocs(collection(db, 'users', uid, 'nutrition_logs')),
-      getDocs(collection(db, 'users', uid, 'settings')),
-    ]);
+  const [
+    routinesSnap,
+    mealTemplatesSnap,
+    workoutsSnap,
+    nutritionSnap,
+    photosSnap,
+    settingsSnap,
+  ] = await Promise.all([
+    getDocs(collection(db, 'users', uid, 'routines')),
+    getDocs(collection(db, 'users', uid, 'meal_templates')),
+    getDocs(collection(db, 'users', uid, 'workouts')),
+    getDocs(collection(db, 'users', uid, 'nutrition_logs')),
+    getDocs(collection(db, 'users', uid, 'progress_photos')),
+    getDocs(collection(db, 'users', uid, 'settings')),
+  ]);
 
   const payload = {
     exportedAt: new Date().toISOString(),
@@ -272,6 +316,7 @@ export async function exportAllUserData(uid: string): Promise<string> {
     meal_templates: mealTemplatesSnap.docs.map((d) => ({ id: d.id, ...d.data() })),
     workouts: workoutsSnap.docs.map((d) => ({ id: d.id, ...d.data() })),
     nutrition_logs: nutritionSnap.docs.map((d) => ({ id: d.id, ...d.data() })),
+    progress_photos: photosSnap.docs.map((d) => ({ id: d.id, ...d.data() })),
     settings: settingsSnap.docs.map((d) => ({ id: d.id, ...d.data() })),
   };
 

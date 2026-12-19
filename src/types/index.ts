@@ -86,3 +86,16 @@ export interface UserPreferences {
   referenceBodyWeight: number;
   seeded?: boolean;
 }
+
+export type PhotoAngle = 'front' | 'side' | 'back';
+
+export interface ProgressPhotoEntry {
+  id: string; // YYYY-MM-DD
+  date: string; // YYYY-MM-DD
+  weightKg?: number;
+  note?: string;
+  front?: string;
+  side?: string;
+  back?: string;
+  updatedAt: number;
+}

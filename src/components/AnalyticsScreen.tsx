@@ -11,19 +11,31 @@ import {
   Bar,
   Legend,
 } from 'recharts';
-import { TrendingUp, Scale, Dumbbell } from 'lucide-react';
-import type { NutritionLog, WorkoutLog } from '../types';
+import { TrendingUp, Scale, Dumbbell, Camera, LineChart as LineChartIcon } from 'lucide-react';
+import type { NutritionLog, ProgressPhotoEntry, WorkoutLog } from '../types';
 import { formatShortDateTr } from '../utils/date';
+import { ProgressPhotosSection } from './ProgressPhotosSection';
 
 interface AnalyticsScreenProps {
+  uid: string;
   workouts: WorkoutLog[];
   nutritionLogs: Record<string, NutritionLog>;
+  progressPhotos: ProgressPhotoEntry[];
+  initialSubView?: 'charts' | 'photos';
 }
 
 export const AnalyticsScreen: React.FC<AnalyticsScreenProps> = ({
+  uid,
   workouts,
   nutritionLogs,
+  progressPhotos,
+  initialSubView = 'charts',
 }) => {
+  const [subView, setSubView] = useState<'charts' | 'photos'>(initialSubView);
+
+  useEffect(() => {
+    setSubView(initialSubView);
+  }, [initialSubView]);
   // Unique exercise names across all workouts
   const exerciseNames = useMemo(() => {
     const set = new Set<string>();
@@ -111,12 +123,46 @@ export const AnalyticsScreen: React.FC<AnalyticsScreenProps> = ({
 
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="text-2xl font-bold tracking-tight text-white">Analiz &amp; Grafikler</h2>
-        <p className="text-sm text-zinc-400">
-          Güç artışını, tahmini 1RM değerini ve kalori-kilo korelasyonunu izle.
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-2xl font-bold tracking-tight text-white">Analiz &amp; Form Takibi</h2>
+          <p className="text-sm text-zinc-400">
+            Güç artışını, kalori-kilo korelasyonunu ve haftalık form fotoğraflarını izle.
+          </p>
+        </div>
+
+        <div className="flex rounded-xl bg-zinc-900 border border-zinc-800 p-1">
+          <button
+            type="button"
+            onClick={() => setSubView('charts')}
+            className={`min-h-[40px] px-3.5 rounded-lg text-xs sm:text-sm font-medium flex items-center gap-1.5 transition-colors ${
+              subView === 'charts'
+                ? 'bg-emerald-500 text-zinc-950 font-semibold'
+                : 'text-zinc-400 hover:text-white'
+            }`}
+          >
+            <LineChartIcon className="w-4 h-4" />
+            Grafikler
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubView('photos')}
+            className={`min-h-[40px] px-3.5 rounded-lg text-xs sm:text-sm font-medium flex items-center gap-1.5 transition-colors ${
+              subView === 'photos'
+                ? 'bg-emerald-500 text-zinc-950 font-semibold'
+                : 'text-zinc-400 hover:text-white'
+            }`}
+          >
+            <Camera className="w-4 h-4" />
+            Form Fotoğrafları
+          </button>
+        </div>
       </div>
+
+      {subView === 'photos' ? (
+        <ProgressPhotosSection uid={uid} entries={progressPhotos} />
+      ) : (
+        <>
 
       {/* Exercise Progress Section */}
       <div className="rounded-2xl border border-zinc-800 bg-zinc-900/75 p-4 sm:p-5 space-y-5">
@@ -304,6 +350,8 @@ export const AnalyticsScreen: React.FC<AnalyticsScreenProps> = ({
           </div>
         )}
       </div>
+        </>
+      )}
     </div>
   );
 };
