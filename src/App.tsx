@@ -51,7 +51,7 @@ export const App: React.FC = () => {
   // Rest timer trigger
   const [restTimerTrigger, setRestTimerTrigger] = useState(0);
   const [syncError, setSyncError] = useState<string | null>(null);
-  const [analyticsInitialView, setAnalyticsInitialView] = useState<'charts' | 'photos'>('charts');
+  const [analyticsInitialView, setAnalyticsInitialView] = useState<'overview' | 'charts' | 'photos'>('overview');
 
   const photoSchedule = useMemo(
     () => getPhotoScheduleStatus(progressPhotos),
@@ -127,7 +127,7 @@ export const App: React.FC = () => {
     <AppShell
       activeTab={activeTab}
       onTabChange={(tab) => {
-        if (tab !== 'analytics') setAnalyticsInitialView('charts');
+        if (tab !== 'analytics') setAnalyticsInitialView('overview');
         setActiveTab(tab);
       }}
       userEmail={user.email}
@@ -199,6 +199,7 @@ export const App: React.FC = () => {
           workouts={workouts}
           nutritionLogs={nutritionLogs}
           progressPhotos={progressPhotos}
+          preferences={preferences}
           initialSubView={analyticsInitialView}
         />
       )}

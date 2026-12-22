@@ -11,17 +11,31 @@ import {
   Bar,
   Legend,
 } from 'recharts';
-import { TrendingUp, Scale, Dumbbell, Camera, LineChart as LineChartIcon } from 'lucide-react';
-import type { NutritionLog, ProgressPhotoEntry, WorkoutLog } from '../types';
+import {
+  TrendingUp,
+  Scale,
+  Dumbbell,
+  Camera,
+  LineChart as LineChartIcon,
+  LayoutDashboard,
+} from 'lucide-react';
+import type {
+  NutritionLog,
+  ProgressPhotoEntry,
+  UserPreferences,
+  WorkoutLog,
+} from '../types';
 import { formatShortDateTr } from '../utils/date';
 import { ProgressPhotosSection } from './ProgressPhotosSection';
+import { OverviewHub } from './OverviewHub';
 
 interface AnalyticsScreenProps {
   uid: string;
   workouts: WorkoutLog[];
   nutritionLogs: Record<string, NutritionLog>;
   progressPhotos: ProgressPhotoEntry[];
-  initialSubView?: 'charts' | 'photos';
+  preferences: UserPreferences;
+  initialSubView?: 'overview' | 'charts' | 'photos';
 }
 
 export const AnalyticsScreen: React.FC<AnalyticsScreenProps> = ({
@@ -29,9 +43,10 @@ export const AnalyticsScreen: React.FC<AnalyticsScreenProps> = ({
   workouts,
   nutritionLogs,
   progressPhotos,
-  initialSubView = 'charts',
+  preferences,
+  initialSubView = 'overview',
 }) => {
-  const [subView, setSubView] = useState<'charts' | 'photos'>(initialSubView);
+  const [subView, setSubView] = useState<'overview' | 'charts' | 'photos'>(initialSubView);
 
   useEffect(() => {
     setSubView(initialSubView);
@@ -134,8 +149,20 @@ export const AnalyticsScreen: React.FC<AnalyticsScreenProps> = ({
         <div className="flex rounded-xl bg-zinc-900 border border-zinc-800 p-1">
           <button
             type="button"
+            onClick={() => setSubView('overview')}
+            className={`min-h-[40px] px-3 rounded-lg text-xs sm:text-sm font-medium flex items-center gap-1.5 transition-colors ${
+              subView === 'overview'
+                ? 'bg-emerald-500 text-zinc-950 font-semibold'
+                : 'text-zinc-400 hover:text-white'
+            }`}
+          >
+            <LayoutDashboard className="w-4 h-4" />
+            Genel Bakış
+          </button>
+          <button
+            type="button"
             onClick={() => setSubView('charts')}
-            className={`min-h-[40px] px-3.5 rounded-lg text-xs sm:text-sm font-medium flex items-center gap-1.5 transition-colors ${
+            className={`min-h-[40px] px-3 rounded-lg text-xs sm:text-sm font-medium flex items-center gap-1.5 transition-colors ${
               subView === 'charts'
                 ? 'bg-emerald-500 text-zinc-950 font-semibold'
                 : 'text-zinc-400 hover:text-white'
@@ -147,7 +174,7 @@ export const AnalyticsScreen: React.FC<AnalyticsScreenProps> = ({
           <button
             type="button"
             onClick={() => setSubView('photos')}
-            className={`min-h-[40px] px-3.5 rounded-lg text-xs sm:text-sm font-medium flex items-center gap-1.5 transition-colors ${
+            className={`min-h-[40px] px-3 rounded-lg text-xs sm:text-sm font-medium flex items-center gap-1.5 transition-colors ${
               subView === 'photos'
                 ? 'bg-emerald-500 text-zinc-950 font-semibold'
                 : 'text-zinc-400 hover:text-white'
@@ -159,7 +186,13 @@ export const AnalyticsScreen: React.FC<AnalyticsScreenProps> = ({
         </div>
       </div>
 
-      {subView === 'photos' ? (
+      {subView === 'overview' ? (
+        <OverviewHub
+          workouts={workouts}
+          nutritionLogs={nutritionLogs}
+          preferences={preferences}
+        />
+      ) : subView === 'photos' ? (
         <ProgressPhotosSection uid={uid} entries={progressPhotos} />
       ) : (
         <>
