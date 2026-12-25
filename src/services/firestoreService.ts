@@ -16,6 +16,10 @@ import {
   DEFAULT_PREFERENCES,
   DEFAULT_ROUTINES,
 } from '../data/defaultRoutines';
+import {
+  normalizeEquipment,
+  normalizeSetType,
+} from '../utils/workoutHelpers';
 import type {
   MealEntry,
   MealTemplate,
@@ -79,7 +83,18 @@ export function subscribeWorkouts(
     const list: WorkoutLog[] = [];
     snap.forEach((docSnap) => {
       const data = docSnap.data() as Omit<WorkoutLog, 'id'>;
-      list.push({ ...data, id: docSnap.id });
+      const normalizedExercises = (data.exercises ?? []).map((ex) => ({
+        ...ex,
+        equipment: normalizeEquipment(ex.equipment),
+        weightMode: ex.weightMode ?? 'total',
+        skipped: Boolean(ex.skipped),
+        sets: (ex.sets ?? []).map((s, idx) => ({
+          ...s,
+          setNumber: s.setNumber ?? idx + 1,
+          setType: normalizeSetType(s.setType),
+        })),
+      }));
+      list.push({ ...data, exercises: normalizedExercises, id: docSnap.id });
     });
     onData(list);
   });
@@ -202,6 +217,22 @@ export async function deleteMealTemplate(
 
 // --- Workouts CRUD ---
 
+function stripUndefined<T>(value: T): T {
+  if (Array.isArray(value)) {
+    return value.map((item) => stripUndefined(item)) as unknown as T;
+  }
+  if (value !== null && typeof value === 'object') {
+    const result: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (v !== undefined) {
+        result[k] = stripUndefined(v);
+      }
+    }
+    return result as T;
+  }
+  return value;
+}
+
 export async function saveWorkoutLog(
   uid: string,
   workout: Omit<WorkoutLog, 'id'> & { id?: string }
@@ -209,7 +240,7 @@ export async function saveWorkoutLog(
   const id = workout.id || `wo_${Date.now()}`;
   const ref = doc(db, 'users', uid, 'workouts', id);
   const { id: _ignored, ...payload } = workout;
-  await setDoc(ref, payload);
+  await setDoc(ref, stripUndefined(payload));
   return id;
 }
 
@@ -252,6 +283,31 @@ export async function savePreferences(
 ): Promise<void> {
   const ref = doc(db, 'users', uid, 'settings', 'preferences');
   await setDoc(ref, prefs, { merge: true });
+}
+
+// --- Exercise Machine/Bench Settings ---
+
+export function subscribeExerciseSettings(
+  uid: string,
+  onData: (settings: Record<string, string>) => void
+): Unsubscribe {
+  const ref = doc(db, 'users', uid, 'settings', 'exercise_settings');
+  return onSnapshot(ref, (snap) => {
+    if (snap.exists()) {
+      onData(snap.data() as Record<string, string>);
+    } else {
+      onData({});
+    }
+  });
+}
+
+export async function saveExerciseSetting(
+  uid: string,
+  variantKey: string,
+  settingText: string
+): Promise<void> {
+  const ref = doc(db, 'users', uid, 'settings', 'exercise_settings');
+  await setDoc(ref, { [variantKey]: settingText.trim() }, { merge: true });
 }
 
 // --- Progress Photos CRUD ---

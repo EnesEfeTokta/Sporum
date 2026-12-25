@@ -1,10 +1,27 @@
 export type AppTab = 'workout' | 'program' | 'nutrition' | 'analytics' | 'settings';
 
+export type SetType = 'normal' | 'warmup' | 'drop' | 'failure';
+
+export type WeightUnitMode = 'total' | 'per_hand' | 'bodyweight_plus';
+
+export const EQUIPMENT_PRESETS = [
+  'Makine',
+  'Dambıl',
+  'Barbell',
+  'Cable',
+  'Smith Machine',
+  'Vücut Ağırlığı',
+  'Genel',
+] as const;
+
 export interface RoutineExercise {
   muscleGroup: string;
   name: string;
   targetSets: number;
   targetReps: string;
+  equipment?: string;
+  weightMode?: WeightUnitMode;
+  machineSetting?: string;
 }
 
 export interface RoutineDay {
@@ -34,13 +51,20 @@ export interface WorkoutSet {
   reps: number;
   rir?: number;
   completed: boolean;
+  setType?: SetType; // defaults to 'normal' for legacy records
 }
 
 export interface WorkoutExercise {
   muscleGroup?: string;
   name: string;
+  equipment?: string; // defaults to 'Genel' for legacy records
+  weightMode?: WeightUnitMode; // defaults to 'total'
   targetSets?: number;
   targetReps?: string;
+  skipped?: boolean;
+  supersetGroupId?: string;
+  note?: string;
+  machineSetting?: string;
   sets: WorkoutSet[];
 }
 

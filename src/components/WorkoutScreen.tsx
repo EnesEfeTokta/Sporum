@@ -14,25 +14,48 @@ import {
   X,
   Coffee,
   Target,
+  ArrowUp,
+  ArrowDown,
+  SkipForward,
+  SlidersHorizontal,
+  Link2,
+  Unlink,
+  StickyNote,
+  Wrench,
 } from 'lucide-react';
-import type {
-  RoutineDay,
-  WorkoutExercise,
-  WorkoutLog,
-  WorkoutSet,
+import {
+  EQUIPMENT_PRESETS,
+  type RoutineDay,
+  type WeightUnitMode,
+  type WorkoutExercise,
+  type WorkoutLog,
+  type WorkoutSet,
 } from '../types';
 import { formatFullDateTr, getTodayDateString } from '../utils/date';
 import { primeAudio } from '../utils/sound';
 import {
   deleteWorkoutLog,
+  saveExerciseSetting,
   saveWorkoutLog,
   seedDefaultRoutinesAndMeals,
 } from '../services/firestoreService';
+import {
+  getExerciseVariantKey,
+  getWeightModeLabel,
+  getWeightModeShortLabel,
+  inferEquipmentFromName,
+  inferWeightMode,
+  nextSetType,
+  normalizeEquipment,
+  normalizeSetType,
+  SET_TYPE_META,
+} from '../utils/workoutHelpers';
 
 interface WorkoutScreenProps {
   uid: string;
   routines: RoutineDay[];
   workouts: WorkoutLog[];
+  exerciseSettings: Record<string, string>;
   onStartRestTimer: () => void;
 }
 
@@ -40,6 +63,7 @@ export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({
   uid,
   routines,
   workouts,
+  exerciseSettings,
   onStartRestTimer,
 }) => {
   const [activeRoutineName, setActiveRoutineName] = useState<string | null>(null);
@@ -55,6 +79,12 @@ export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({
   const [seeding, setSeeding] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [showHistory, setShowHistory] = useState(false);
+
+  // Per-card UI state for variation picker & machine setting editor
+  const [openVariationIdx, setOpenVariationIdx] = useState<number | null>(null);
+  const [customEquipmentInput, setCustomEquipmentInput] = useState('');
+  const [openSettingIdx, setOpenSettingIdx] = useState<number | null>(null);
+  const [settingDraft, setSettingDraft] = useState('');
 
   const draftStorageKey = `sporum_active_workout_${uid}`;
 
@@ -139,28 +169,54 @@ export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({
     return () => window.clearInterval(id);
   }, [startedAt]);
 
-  // Build map of previous performance per exercise name -> array of sets from latest workout
-  const previousExerciseMap = useMemo(() => {
-    const map = new Map<string, WorkoutSet[]>();
+  // Map of previous sets & notes keyed by (exerciseName + equipment)
+  const previousVariantMap = useMemo(() => {
+    const setsMap = new Map<string, WorkoutSet[]>();
+    const noteMap = new Map<string, string>();
+    const nameFallbackSetsMap = new Map<string, WorkoutSet[]>();
+
     for (const wo of workouts) {
       for (const ex of wo.exercises) {
-        const key = ex.name.trim().toLowerCase();
-        if (!map.has(key)) {
-          const completedSets = ex.sets.filter(
-            (s) => s.completed || s.weight > 0 || s.reps > 0
-          );
-          if (completedSets.length > 0) {
-            map.set(key, completedSets);
+        if (ex.skipped) continue;
+        const variantKey = getExerciseVariantKey(ex.name, ex.equipment);
+        const nameOnlyKey = ex.name.trim().toLowerCase();
+
+        if (!noteMap.has(variantKey) && ex.note?.trim()) {
+          noteMap.set(variantKey, ex.note.trim());
+        }
+
+        const workingSets = ex.sets.filter(
+          (s) =>
+            normalizeSetType(s.setType) !== 'warmup' &&
+            (s.completed || s.weight > 0 || s.reps > 0)
+        );
+        const usableSets =
+          workingSets.length > 0
+            ? workingSets
+            : ex.sets.filter((s) => s.completed || s.weight > 0 || s.reps > 0);
+
+        if (usableSets.length > 0) {
+          if (!setsMap.has(variantKey)) {
+            setsMap.set(variantKey, usableSets);
+          }
+          if (!nameFallbackSetsMap.has(nameOnlyKey)) {
+            nameFallbackSetsMap.set(nameOnlyKey, usableSets);
           }
         }
       }
     }
-    return map;
+    return { setsMap, noteMap, nameFallbackSetsMap };
   }, [workouts]);
 
   const startFromRoutine = (routine: RoutineDay) => {
     const initialExercises: WorkoutExercise[] = routine.exercises.map((ex) => {
-      const prevSets = previousExerciseMap.get(ex.name.trim().toLowerCase());
+      const eq = normalizeEquipment(ex.equipment ?? inferEquipmentFromName(ex.name));
+      const mode = ex.weightMode ?? inferWeightMode(eq);
+      const variantKey = getExerciseVariantKey(ex.name, eq);
+      const prevSets =
+        previousVariantMap.setsMap.get(variantKey) ??
+        previousVariantMap.nameFallbackSetsMap.get(ex.name.trim().toLowerCase());
+
       const sets: WorkoutSet[] = Array.from({ length: ex.targetSets }, (_, idx) => {
         const prev = prevSets?.[idx];
         return {
@@ -169,13 +225,18 @@ export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({
           reps: prev ? prev.reps : 0,
           rir: prev?.rir,
           completed: false,
+          setType: 'normal',
         };
       });
+
       return {
         muscleGroup: ex.muscleGroup,
         name: ex.name,
+        equipment: eq,
+        weightMode: mode,
         targetSets: ex.targetSets,
         targetReps: ex.targetReps,
+        skipped: false,
         sets,
       };
     });
@@ -188,6 +249,8 @@ export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({
     setNotes(routine.isRestDay ? routine.notes ?? '' : '');
     setStartedAt(Date.now());
     setStatusMessage(null);
+    setOpenVariationIdx(null);
+    setOpenSettingIdx(null);
   };
 
   const startEmptyWorkout = () => {
@@ -199,6 +262,8 @@ export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({
     setNotes('');
     setStartedAt(Date.now());
     setStatusMessage(null);
+    setOpenVariationIdx(null);
+    setOpenSettingIdx(null);
   };
 
   const handleSeedDefaults = async () => {
@@ -208,6 +273,58 @@ export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({
       setStatusMessage('6 günlük Pull / Push / Dinlenme / Legs döngüsü yüklendi.');
     } finally {
       setSeeding(false);
+    }
+  };
+
+  const updateExercise = (exIdx: number, patch: Partial<WorkoutExercise>) => {
+    setExercises((prev) =>
+      prev.map((ex, i) => (i === exIdx ? { ...ex, ...patch } : ex))
+    );
+  };
+
+  const changeExerciseEquipment = (exIdx: number, nextEquipment: string) => {
+    const cleaned = normalizeEquipment(nextEquipment);
+    const nextMode = inferWeightMode(cleaned);
+    updateExercise(exIdx, { equipment: cleaned, weightMode: nextMode });
+    setOpenVariationIdx(null);
+    setCustomEquipmentInput('');
+  };
+
+  const moveExercise = (exIdx: number, direction: -1 | 1) => {
+    const targetIdx = exIdx + direction;
+    if (targetIdx < 0 || targetIdx >= exercises.length) return;
+    setExercises((prev) => {
+      const copy = [...prev];
+      const [moved] = copy.splice(exIdx, 1);
+      copy.splice(targetIdx, 0, moved);
+      return copy;
+    });
+  };
+
+  const toggleSupersetWithNext = (exIdx: number) => {
+    if (exIdx >= exercises.length - 1) return;
+    const current = exercises[exIdx];
+    const next = exercises[exIdx + 1];
+
+    if (
+      current.supersetGroupId &&
+      current.supersetGroupId === next.supersetGroupId
+    ) {
+      // Unlink
+      setExercises((prev) =>
+        prev.map((ex, i) =>
+          i === exIdx || i === exIdx + 1
+            ? { ...ex, supersetGroupId: undefined }
+            : ex
+        )
+      );
+    } else {
+      const groupId = current.supersetGroupId || next.supersetGroupId || `ss_${Date.now()}`;
+      setExercises((prev) =>
+        prev.map((ex, i) =>
+          i === exIdx || i === exIdx + 1 ? { ...ex, supersetGroupId: groupId } : ex
+        )
+      );
     }
   };
 
@@ -229,11 +346,29 @@ export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({
 
   const toggleSetCompleted = (exIdx: number, setIdx: number) => {
     primeAudio();
-    const current = exercises[exIdx]?.sets[setIdx];
+    const targetEx = exercises[exIdx];
+    const current = targetEx?.sets[setIdx];
     const nextCompleted = !current?.completed;
+
     updateSet(exIdx, setIdx, { completed: nextCompleted });
+
     if (nextCompleted) {
-      onStartRestTimer();
+      // If part of a superset, only start rest timer when all exercises in this superset have completed this setIdx
+      if (targetEx?.supersetGroupId) {
+        const groupId = targetEx.supersetGroupId;
+        const allOthersDone = exercises.every((ex, idx) => {
+          if (idx === exIdx || ex.supersetGroupId !== groupId || ex.skipped) {
+            return true;
+          }
+          const correspondingSet = ex.sets[setIdx];
+          return correspondingSet ? correspondingSet.completed : true;
+        });
+        if (allOthersDone) {
+          onStartRestTimer();
+        }
+      } else {
+        onStartRestTimer();
+      }
     }
   };
 
@@ -251,6 +386,7 @@ export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({
               weight: last ? last.weight : 0,
               reps: last ? last.reps : 0,
               completed: false,
+              setType: 'normal',
             },
           ],
         };
@@ -274,20 +410,30 @@ export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({
     e.preventDefault();
     const trimmed = newExerciseName.trim();
     if (!trimmed) return;
-    const prevSets = previousExerciseMap.get(trimmed.toLowerCase());
+    const eq = inferEquipmentFromName(trimmed);
+    const mode = inferWeightMode(eq);
+    const variantKey = getExerciseVariantKey(trimmed, eq);
+    const prevSets =
+      previousVariantMap.setsMap.get(variantKey) ??
+      previousVariantMap.nameFallbackSetsMap.get(trimmed.toLowerCase());
+
     setExercises((prev) => [
       ...prev,
       {
-        muscleGroup: 'Genel',
+        muscleGroup: 'Ekstra',
         name: trimmed,
+        equipment: eq,
+        weightMode: mode,
         targetSets: 3,
         targetReps: '8-12',
+        skipped: false,
         sets: [
           {
             setNumber: 1,
             weight: prevSets?.[0]?.weight ?? 0,
             reps: prevSets?.[0]?.reps ?? 0,
             completed: false,
+            setType: 'normal',
           },
         ],
       },
@@ -325,11 +471,12 @@ export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({
 
   // --- Active Workout View ---
   if (activeRoutineName !== null) {
-    const completedCount = exercises.reduce(
+    const activeExercises = exercises.filter((ex) => !ex.skipped);
+    const completedCount = activeExercises.reduce(
       (acc, ex) => acc + ex.sets.filter((s) => s.completed).length,
       0
     );
-    const totalCount = exercises.reduce((acc, ex) => acc + ex.sets.length, 0);
+    const totalCount = activeExercises.reduce((acc, ex) => acc + ex.sets.length, 0);
 
     return (
       <div className="space-y-5 pb-28">
@@ -418,181 +565,470 @@ export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({
             {/* Exercises List */}
             <div className="space-y-4">
               {exercises.map((ex, exIdx) => {
-                const prevSets = previousExerciseMap.get(ex.name.trim().toLowerCase());
+                const eq = normalizeEquipment(ex.equipment);
+                const variantKey = getExerciseVariantKey(ex.name, eq);
+                const prevSets = previousVariantMap.setsMap.get(variantKey);
+                const prevNote = previousVariantMap.noteMap.get(variantKey);
+                const savedSetting = exerciseSettings[variantKey];
+                const isSuperset = Boolean(ex.supersetGroupId);
+                const isLinkedToNext =
+                  isSuperset &&
+                  exercises[exIdx + 1]?.supersetGroupId === ex.supersetGroupId;
+
                 return (
-                  <div
-                    key={`${ex.name}-${exIdx}`}
-                    className="rounded-2xl border border-zinc-800 bg-zinc-900/70 p-4 space-y-3"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="space-y-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          {ex.muscleGroup && (
-                            <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-sky-500/15 text-sky-300 border border-sky-500/30">
-                              {ex.muscleGroup}
-                            </span>
-                          )}
-                          <h3 className="font-semibold text-base text-white">{ex.name}</h3>
-                        </div>
-                        {(ex.targetSets || ex.targetReps) && (
-                          <p className="text-xs text-emerald-400/90 font-medium inline-flex items-center gap-1">
-                            <Target className="w-3.5 h-3.5" />
-                            Hedef: {ex.targetSets ?? ex.sets.length} × {ex.targetReps || '8-12'}
-                          </p>
-                        )}
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => removeExercise(exIdx)}
-                        className="min-h-[40px] min-w-[40px] rounded-lg text-zinc-500 hover:text-rose-400 hover:bg-zinc-800 flex items-center justify-center shrink-0"
-                        title="Hareketi Kaldır"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
-
-                    {/* Column labels */}
-                    <div className="grid grid-cols-12 gap-2 text-[11px] font-medium text-zinc-500 px-1">
-                      <div className="col-span-1 text-center">#</div>
-                      <div className="col-span-4">Ağırlık (kg)</div>
-                      <div className="col-span-3">Tekrar</div>
-                      <div className="col-span-2">RIR</div>
-                      <div className="col-span-2 text-right">Tamam</div>
-                    </div>
-
-                    <div className="space-y-2.5">
-                      {ex.sets.map((set, setIdx) => {
-                        const prevSet =
-                          prevSets?.[setIdx] ?? prevSets?.[prevSets.length - 1];
-                        return (
-                          <div key={setIdx} className="space-y-1">
-                            {(prevSet || ex.sets.length > 1) && (
-                              <div className="flex items-center justify-between px-1">
-                                {prevSet ? (
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      updateSet(exIdx, setIdx, {
-                                        weight: prevSet.weight,
-                                        reps: prevSet.reps,
-                                      })
-                                    }
-                                    className="inline-flex items-center gap-1.5 text-[11px] text-zinc-400 hover:text-emerald-400 bg-zinc-800/70 hover:bg-emerald-500/10 border border-zinc-700/60 rounded-full px-2.5 py-0.5 transition-colors"
-                                    title="Önceki değeri kopyala"
-                                  >
-                                    <Copy className="w-3 h-3" />
-                                    Önceki: {prevSet.weight}kg × {prevSet.reps}
-                                  </button>
-                                ) : (
-                                  <span />
-                                )}
-                                {ex.sets.length > 1 && (
-                                  <button
-                                    type="button"
-                                    onClick={() => removeSetFromExercise(exIdx, setIdx)}
-                                    className="text-[11px] text-zinc-600 hover:text-rose-400 px-1"
-                                  >
-                                    Seti sil
-                                  </button>
-                                )}
-                              </div>
+                  <div key={`${ex.name}-${exIdx}`} className="space-y-2">
+                    <div
+                      className={`rounded-2xl border p-4 space-y-3 transition-all ${
+                        ex.skipped
+                          ? 'border-zinc-800/60 bg-zinc-900/30 opacity-60'
+                          : isSuperset
+                          ? 'border-violet-500/50 bg-violet-950/10 border-l-4 border-l-violet-500'
+                          : 'border-zinc-800 bg-zinc-900/70'
+                      }`}
+                    >
+                      {/* Header Row */}
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="space-y-1.5 min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {isSuperset && (
+                              <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-violet-500/20 text-violet-300 border border-violet-500/40">
+                                Süper Set
+                              </span>
                             )}
-
-                            <div
-                              className={`grid grid-cols-12 gap-2 items-center rounded-xl p-1.5 transition-colors ${
-                                set.completed
-                                  ? 'bg-emerald-500/10 border border-emerald-500/30'
-                                  : 'bg-zinc-950/60 border border-zinc-800/80'
+                            {ex.muscleGroup && (
+                              <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-sky-500/15 text-sky-300 border border-sky-500/30">
+                                {ex.muscleGroup}
+                              </span>
+                            )}
+                            <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                              {eq}
+                            </span>
+                            <h3
+                              className={`font-semibold text-base text-white ${
+                                ex.skipped ? 'line-through text-zinc-400' : ''
                               }`}
                             >
-                              <div className="col-span-1 text-center text-xs font-bold text-zinc-400">
-                                {set.setNumber}
-                              </div>
-
-                              <div className="col-span-4">
-                                <input
-                                  type="number"
-                                  inputMode="decimal"
-                                  step="0.5"
-                                  min="0"
-                                  value={set.weight || ''}
-                                  placeholder="0"
-                                  onChange={(e) =>
-                                    updateSet(exIdx, setIdx, {
-                                      weight: parseFloat(e.target.value) || 0,
-                                    })
-                                  }
-                                  className="w-full min-h-[44px] px-2.5 rounded-lg bg-zinc-900 border border-zinc-800 text-center text-sm font-semibold text-white focus:outline-none focus:border-emerald-500"
-                                />
-                              </div>
-
-                              <div className="col-span-3">
-                                <input
-                                  type="number"
-                                  inputMode="numeric"
-                                  min="0"
-                                  value={set.reps || ''}
-                                  placeholder="0"
-                                  onChange={(e) =>
-                                    updateSet(exIdx, setIdx, {
-                                      reps: parseInt(e.target.value, 10) || 0,
-                                    })
-                                  }
-                                  className="w-full min-h-[44px] px-2 rounded-lg bg-zinc-900 border border-zinc-800 text-center text-sm font-semibold text-white focus:outline-none focus:border-emerald-500"
-                                />
-                              </div>
-
-                              <div className="col-span-2">
-                                <input
-                                  type="number"
-                                  inputMode="numeric"
-                                  min="0"
-                                  max="10"
-                                  value={set.rir ?? ''}
-                                  placeholder="-"
-                                  onChange={(e) =>
-                                    updateSet(exIdx, setIdx, {
-                                      rir:
-                                        e.target.value === ''
-                                          ? undefined
-                                          : parseInt(e.target.value, 10),
-                                    })
-                                  }
-                                  className="w-full min-h-[44px] px-1 rounded-lg bg-zinc-900 border border-zinc-800 text-center text-sm text-zinc-300 focus:outline-none focus:border-emerald-500"
-                                />
-                              </div>
-
-                              <div className="col-span-2 flex justify-end">
-                                <button
-                                  type="button"
-                                  onClick={() => toggleSetCompleted(exIdx, setIdx)}
-                                  className={`min-h-[44px] w-full rounded-lg flex items-center justify-center font-semibold transition-all ${
-                                    set.completed
-                                      ? 'bg-emerald-500 text-zinc-950 shadow-sm'
-                                      : 'bg-zinc-800 hover:bg-zinc-700 text-zinc-400'
-                                  }`}
-                                  aria-label="Seti tamamla"
-                                >
-                                  <Check className="w-5 h-5" />
-                                </button>
-                              </div>
-                            </div>
+                              {ex.name}
+                            </h3>
                           </div>
-                        );
-                      })}
+
+                          <div className="flex flex-wrap items-center gap-2 text-xs">
+                            {(ex.targetSets || ex.targetReps) && (
+                              <span className="text-emerald-400/90 font-medium inline-flex items-center gap-1">
+                                <Target className="w-3.5 h-3.5" />
+                                Hedef: {ex.targetSets ?? ex.sets.length} ×{' '}
+                                {ex.targetReps || '8-12'}
+                              </span>
+                            )}
+
+                            <select
+                              value={ex.weightMode ?? 'total'}
+                              onChange={(e) =>
+                                updateExercise(exIdx, {
+                                  weightMode: e.target.value as WeightUnitMode,
+                                })
+                              }
+                              className="bg-zinc-950 border border-zinc-800 rounded-lg px-2 py-0.5 text-[11px] text-zinc-300 focus:outline-none focus:border-emerald-500"
+                              title="Ağırlık birimi standardı"
+                            >
+                              <option value="total">Toplam (kg)</option>
+                              <option value="per_hand">Tek El (kg)</option>
+                              <option value="bodyweight_plus">Vücut Ağırlığı (+kg)</option>
+                            </select>
+                          </div>
+                        </div>
+
+                        {/* Card Controls: Move Up/Down, Skip, Delete */}
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            disabled={exIdx === 0}
+                            onClick={() => moveExercise(exIdx, -1)}
+                            className="min-h-[38px] min-w-[36px] rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-800 disabled:opacity-25 flex items-center justify-center"
+                            title="Yukarı taşı"
+                          >
+                            <ArrowUp className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={exIdx === exercises.length - 1}
+                            onClick={() => moveExercise(exIdx, 1)}
+                            className="min-h-[38px] min-w-[36px] rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-800 disabled:opacity-25 flex items-center justify-center"
+                            title="Aşağı taşı"
+                          >
+                            <ArrowDown className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateExercise(exIdx, { skipped: !ex.skipped })
+                            }
+                            className={`min-h-[38px] px-2.5 rounded-lg text-xs font-medium flex items-center gap-1 ${
+                              ex.skipped
+                                ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                                : 'text-zinc-400 hover:text-amber-300 hover:bg-zinc-800'
+                            }`}
+                            title="Bugünlük atla"
+                          >
+                            <SkipForward className="w-3.5 h-3.5" />
+                            <span className="hidden sm:inline">
+                              {ex.skipped ? 'Atlandı' : 'Atla'}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => removeExercise(exIdx)}
+                            className="min-h-[38px] min-w-[36px] rounded-lg text-zinc-500 hover:text-rose-400 hover:bg-zinc-800 flex items-center justify-center"
+                            title="Hareketi Kaldır"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Action Pills: Variation Switcher + Machine Setting */}
+                      {!ex.skipped && (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOpenVariationIdx(
+                                openVariationIdx === exIdx ? null : exIdx
+                              );
+                              setCustomEquipmentInput('');
+                            }}
+                            className="min-h-[36px] px-3 rounded-xl bg-zinc-950/80 hover:bg-zinc-800 border border-zinc-800 text-xs text-zinc-300 flex items-center gap-1.5"
+                          >
+                            <SlidersHorizontal className="w-3.5 h-3.5 text-amber-400" />
+                            Varyasyon Değiştir (Bugünlük)
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (openSettingIdx === exIdx) {
+                                setOpenSettingIdx(null);
+                              } else {
+                                setSettingDraft(savedSetting || '');
+                                setOpenSettingIdx(exIdx);
+                              }
+                            }}
+                            className="min-h-[36px] px-3 rounded-xl bg-zinc-950/80 hover:bg-zinc-800 border border-zinc-800 text-xs text-zinc-300 flex items-center gap-1.5"
+                          >
+                            <Wrench className="w-3.5 h-3.5 text-sky-400" />
+                            {savedSetting ? `Ayar: ${savedSetting}` : 'Makine/Sehpa Ayarı'}
+                          </button>
+                        </div>
+                      )}
+
+                      {/* Inline Variation Picker */}
+                      {openVariationIdx === exIdx && !ex.skipped && (
+                        <div className="rounded-xl border border-amber-500/30 bg-zinc-950 p-3 space-y-2.5">
+                          <div className="flex items-center justify-between">
+                            <span className="text-xs font-semibold text-amber-300">
+                              Sadece Bugün İçin Ekipman / Varyasyon Seç (Ana şablon değişmez)
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setOpenVariationIdx(null)}
+                              className="text-zinc-400 hover:text-white"
+                            >
+                              <X className="w-4 h-4" />
+                            </button>
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {EQUIPMENT_PRESETS.map((preset) => (
+                              <button
+                                key={preset}
+                                type="button"
+                                onClick={() => changeExerciseEquipment(exIdx, preset)}
+                                className={`min-h-[36px] px-3 rounded-lg text-xs font-medium border transition-colors ${
+                                  eq === preset
+                                    ? 'bg-amber-500 text-zinc-950 border-amber-400 font-semibold'
+                                    : 'bg-zinc-900 border-zinc-800 text-zinc-300 hover:border-zinc-700'
+                                }`}
+                              >
+                                {preset}
+                              </button>
+                            ))}
+                          </div>
+                          <div className="flex gap-2">
+                            <input
+                              type="text"
+                              value={customEquipmentInput}
+                              onChange={(e) => setCustomEquipmentInput(e.target.value)}
+                              placeholder="Özel isim (örn. Plakalı Makine A)..."
+                              className="flex-1 min-h-[40px] px-3 rounded-lg bg-zinc-900 border border-zinc-800 text-xs text-white"
+                            />
+                            <button
+                              type="button"
+                              onClick={() =>
+                                customEquipmentInput.trim() &&
+                                changeExerciseEquipment(exIdx, customEquipmentInput)
+                              }
+                              className="min-h-[40px] px-3 rounded-lg bg-amber-500 text-zinc-950 font-semibold text-xs"
+                            >
+                              Uygula
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Inline Permanent Machine/Bench Setting Editor */}
+                      {openSettingIdx === exIdx && !ex.skipped && (
+                        <div className="rounded-xl border border-sky-500/30 bg-zinc-950 p-3 flex flex-wrap gap-2 items-center">
+                          <input
+                            type="text"
+                            value={settingDraft}
+                            onChange={(e) => setSettingDraft(e.target.value)}
+                            placeholder="Örn. Sehpa açısı 3. kademe, Pim 7..."
+                            className="flex-1 min-w-[180px] min-h-[40px] px-3 rounded-lg bg-zinc-900 border border-zinc-800 text-xs text-white"
+                          />
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await saveExerciseSetting(uid, variantKey, settingDraft);
+                              setOpenSettingIdx(null);
+                            }}
+                            className="min-h-[40px] px-3.5 rounded-lg bg-sky-500 text-zinc-950 font-semibold text-xs"
+                          >
+                            Sabit Kaydet
+                          </button>
+                        </div>
+                      )}
+
+                      {/* Previous Note Reminder */}
+                      {!ex.skipped && prevNote && (
+                        <div className="rounded-lg bg-sky-500/10 border border-sky-500/25 px-3 py-1.5 text-[11px] text-sky-200 flex items-center gap-1.5">
+                          <StickyNote className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                          <span>
+                            <strong>Önceki Not ({eq}):</strong> {prevNote}
+                          </span>
+                        </div>
+                      )}
+
+                      {!ex.skipped && (
+                        <>
+                          {/* Column labels */}
+                          <div className="grid grid-cols-12 gap-2 text-[11px] font-medium text-zinc-500 px-1">
+                            <div className="col-span-2 text-center">Set / Tip</div>
+                            <div className="col-span-4">
+                              {getWeightModeShortLabel(ex.weightMode)} (kg)
+                            </div>
+                            <div className="col-span-3">Tekrar</div>
+                            <div className="col-span-1 text-center">RIR</div>
+                            <div className="col-span-2 text-right">Tamam</div>
+                          </div>
+
+                          <div className="space-y-2.5">
+                            {ex.sets.map((set, setIdx) => {
+                              const prevSet =
+                                prevSets?.[setIdx] ?? prevSets?.[prevSets.length - 1];
+                              const sType = normalizeSetType(set.setType);
+                              const typeMeta = SET_TYPE_META[sType];
+
+                              return (
+                                <div key={setIdx} className="space-y-1">
+                                  {(prevSet || ex.sets.length > 1) && (
+                                    <div className="flex items-center justify-between px-1">
+                                      {prevSet ? (
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            updateSet(exIdx, setIdx, {
+                                              weight: prevSet.weight,
+                                              reps: prevSet.reps,
+                                            })
+                                          }
+                                          className="inline-flex items-center gap-1.5 text-[11px] text-zinc-400 hover:text-emerald-400 bg-zinc-800/70 hover:bg-emerald-500/10 border border-zinc-700/60 rounded-full px-2.5 py-0.5 transition-colors"
+                                          title="Önceki değeri kopyala"
+                                        >
+                                          <Copy className="w-3 h-3" />
+                                          Önceki ({eq}): {prevSet.weight}kg × {prevSet.reps}
+                                        </button>
+                                      ) : (
+                                        <span className="text-[11px] text-zinc-600">
+                                          {eq} için önceki kayıt yok
+                                        </span>
+                                      )}
+                                      {ex.sets.length > 1 && (
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            removeSetFromExercise(exIdx, setIdx)
+                                          }
+                                          className="text-[11px] text-zinc-600 hover:text-rose-400 px-1"
+                                        >
+                                          Seti sil
+                                        </button>
+                                      )}
+                                    </div>
+                                  )}
+
+                                  <div
+                                    className={`grid grid-cols-12 gap-1.5 sm:gap-2 items-center rounded-xl p-1.5 transition-colors ${
+                                      set.completed
+                                        ? 'bg-emerald-500/10 border border-emerald-500/30'
+                                        : sType === 'warmup'
+                                        ? 'bg-sky-950/20 border border-sky-500/25'
+                                        : 'bg-zinc-950/60 border border-zinc-800/80'
+                                    }`}
+                                  >
+                                    {/* Set Number + Clickable Set Type Badge (N / I / D / F) */}
+                                    <div className="col-span-2 flex justify-center">
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          updateSet(exIdx, setIdx, {
+                                            setType: nextSetType(sType),
+                                          })
+                                        }
+                                        title={`${typeMeta.label} — değiştirmek için dokun`}
+                                        className={`min-h-[44px] w-full rounded-lg border text-xs font-bold flex items-center justify-center gap-1 transition-colors ${typeMeta.badgeClass}`}
+                                      >
+                                        <span>{set.setNumber}</span>
+                                        <span className="text-[10px] opacity-90">
+                                          {typeMeta.code}
+                                        </span>
+                                      </button>
+                                    </div>
+
+                                    <div className="col-span-4">
+                                      <input
+                                        type="number"
+                                        inputMode="decimal"
+                                        step="0.5"
+                                        min="0"
+                                        value={set.weight || ''}
+                                        placeholder="0"
+                                        onChange={(e) =>
+                                          updateSet(exIdx, setIdx, {
+                                            weight: parseFloat(e.target.value) || 0,
+                                          })
+                                        }
+                                        className="w-full min-h-[44px] px-2 rounded-lg bg-zinc-900 border border-zinc-800 text-center text-sm font-semibold text-white focus:outline-none focus:border-emerald-500"
+                                      />
+                                    </div>
+
+                                    <div className="col-span-3">
+                                      <input
+                                        type="number"
+                                        inputMode="numeric"
+                                        min="0"
+                                        value={set.reps || ''}
+                                        placeholder="0"
+                                        onChange={(e) =>
+                                          updateSet(exIdx, setIdx, {
+                                            reps: parseInt(e.target.value, 10) || 0,
+                                          })
+                                        }
+                                        className="w-full min-h-[44px] px-2 rounded-lg bg-zinc-900 border border-zinc-800 text-center text-sm font-semibold text-white focus:outline-none focus:border-emerald-500"
+                                      />
+                                    </div>
+
+                                    <div className="col-span-1">
+                                      <input
+                                        type="number"
+                                        inputMode="numeric"
+                                        min="0"
+                                        max="10"
+                                        value={set.rir ?? ''}
+                                        placeholder="-"
+                                        onChange={(e) =>
+                                          updateSet(exIdx, setIdx, {
+                                            rir:
+                                              e.target.value === ''
+                                                ? undefined
+                                                : parseInt(e.target.value, 10),
+                                          })
+                                        }
+                                        className="w-full min-h-[44px] px-0.5 rounded-lg bg-zinc-900 border border-zinc-800 text-center text-xs text-zinc-300 focus:outline-none focus:border-emerald-500"
+                                      />
+                                    </div>
+
+                                    <div className="col-span-2 flex justify-end">
+                                      <button
+                                        type="button"
+                                        onClick={() => toggleSetCompleted(exIdx, setIdx)}
+                                        className={`min-h-[44px] w-full rounded-lg flex items-center justify-center font-semibold transition-all ${
+                                          set.completed
+                                            ? 'bg-emerald-500 text-zinc-950 shadow-sm'
+                                            : 'bg-zinc-800 hover:bg-zinc-700 text-zinc-400'
+                                        }`}
+                                        aria-label="Seti tamamla"
+                                      >
+                                        <Check className="w-5 h-5" />
+                                      </button>
+                                    </div>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => addSetToExercise(exIdx)}
+                              className="flex-1 min-h-[44px] rounded-xl border border-dashed border-zinc-700 hover:border-emerald-500/50 text-zinc-400 hover:text-emerald-400 text-sm font-medium flex items-center justify-center gap-1.5 transition-colors"
+                            >
+                              <Plus className="w-4 h-4" />
+                              Set Ekle
+                            </button>
+                          </div>
+
+                          {/* Per-exercise single-line quick note */}
+                          <input
+                            type="text"
+                            value={ex.note ?? ''}
+                            onChange={(e) =>
+                              updateExercise(exIdx, { note: e.target.value })
+                            }
+                            placeholder="Hareket notu (örn. Sağ kol 1 tekrar eksik, sehpa açısı 3)..."
+                            className="w-full min-h-[40px] px-3 rounded-xl bg-zinc-950/70 border border-zinc-800 text-xs text-zinc-200 placeholder:text-zinc-600 focus:outline-none focus:border-sky-500"
+                          />
+                        </>
+                      )}
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => addSetToExercise(exIdx)}
-                      className="w-full min-h-[44px] rounded-xl border border-dashed border-zinc-700 hover:border-emerald-500/50 text-zinc-400 hover:text-emerald-400 text-sm font-medium flex items-center justify-center gap-1.5 transition-colors"
-                    >
-                      <Plus className="w-4 h-4" />
-                      Set Ekle
-                    </button>
+                    {/* Superset Link Toggle between this and next exercise */}
+                    {exIdx < exercises.length - 1 && (
+                      <div className="flex justify-center">
+                        <button
+                          type="button"
+                          onClick={() => toggleSupersetWithNext(exIdx)}
+                          className={`min-h-[32px] px-3 rounded-full text-[11px] font-medium border flex items-center gap-1.5 transition-colors ${
+                            isLinkedToNext
+                              ? 'bg-violet-500/20 border-violet-500/40 text-violet-300'
+                              : 'bg-zinc-900 border-zinc-800 text-zinc-500 hover:text-violet-300 hover:border-violet-500/30'
+                          }`}
+                        >
+                          {isLinkedToNext ? (
+                            <>
+                              <Unlink className="w-3 h-3" />
+                              Süper Set Bağlı (Kaldır)
+                            </>
+                          ) : (
+                            <>
+                              <Link2 className="w-3 h-3" />
+                              Sonrakiyle Süper Set Bağla
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    )}
                   </div>
                 );
               })}
+            </div>
+
+            {/* Set Type Legend */}
+            <div className="rounded-xl border border-zinc-800/80 bg-zinc-900/40 px-3.5 py-2.5 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px] text-zinc-400">
+              <span className="font-semibold text-zinc-300">Set Tipleri (dokunarak değiştir):</span>
+              <span><strong>N</strong> Normal</span>
+              <span className="text-sky-300"><strong>I</strong> Isınma (grafiğe girmez)</span>
+              <span className="text-amber-300"><strong>D</strong> Drop Set</span>
+              <span className="text-rose-300"><strong>F</strong> Tükeniş</span>
             </div>
 
             {/* Add Custom Exercise */}
@@ -781,14 +1217,19 @@ export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({
               <p className="p-4 text-sm text-zinc-500">Henüz kayıtlı antrenman yok.</p>
             ) : (
               workouts.slice(0, 20).map((wo) => {
-                const totalVol = wo.exercises.reduce(
-                  (acc, ex) =>
-                    acc +
-                    ex.sets
-                      .filter((s) => s.completed)
-                      .reduce((sAcc, s) => sAcc + s.weight * s.reps, 0),
-                  0
-                );
+                const totalVol = wo.exercises
+                  .filter((ex) => !ex.skipped)
+                  .reduce(
+                    (acc, ex) =>
+                      acc +
+                      ex.sets
+                        .filter(
+                          (s) =>
+                            s.completed && normalizeSetType(s.setType) !== 'warmup'
+                        )
+                        .reduce((sAcc, s) => sAcc + s.weight * s.reps, 0),
+                    0
+                  );
                 return (
                   <div
                     key={wo.id}
@@ -807,16 +1248,28 @@ export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({
                         </span>
                       </div>
                       <p className="text-xs text-zinc-400">
-                        {wo.exercises.length} hareket • {wo.durationMinutes} dk
+                        {wo.exercises.filter((e) => !e.skipped).length} hareket •{' '}
+                        {wo.durationMinutes} dk
                         {totalVol > 0 && (
                           <>
-                            {' • Toplam Hacim: '}
+                            {' • Çalışma Hacmi: '}
                             <span className="text-emerald-400 font-medium">
                               {totalVol.toLocaleString('tr-TR')} kg
                             </span>
                           </>
                         )}
                       </p>
+                      <div className="flex flex-wrap gap-1.5 pt-0.5">
+                        {wo.exercises.slice(0, 4).map((ex, i) => (
+                          <span
+                            key={i}
+                            className="text-[10px] px-2 py-0.5 rounded bg-zinc-950 border border-zinc-800 text-zinc-400"
+                          >
+                            {ex.name} ({normalizeEquipment(ex.equipment)} •{' '}
+                            {getWeightModeLabel(ex.weightMode)})
+                          </span>
+                        ))}
+                      </div>
                       {wo.notes && <p className="text-xs text-zinc-500 italic">"{wo.notes}"</p>}
                     </div>
                     <button

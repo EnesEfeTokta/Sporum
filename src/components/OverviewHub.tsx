@@ -20,6 +20,12 @@ import {
 } from 'lucide-react';
 import type { NutritionLog, UserPreferences, WorkoutLog } from '../types';
 import { formatFullDateTr, formatShortDateTr, getTodayDateString, shiftDateString } from '../utils/date';
+import {
+  getExerciseVariantKey,
+  getWeightModeShortLabel,
+  normalizeEquipment,
+  normalizeSetType,
+} from '../utils/workoutHelpers';
 
 interface OverviewHubProps {
   workouts: WorkoutLog[];
@@ -66,8 +72,9 @@ export const OverviewHub: React.FC<OverviewHubProps> = ({
     for (const wo of filteredWorkouts) {
       totalMinutes += wo.durationMinutes || 0;
       for (const ex of wo.exercises) {
+        if (ex.skipped) continue;
         for (const s of ex.sets) {
-          if (s.completed) {
+          if (s.completed && normalizeSetType(s.setType) !== 'warmup') {
             totalSets += 1;
             totalVolume += s.weight * s.reps;
           }
@@ -154,12 +161,15 @@ export const OverviewHub: React.FC<OverviewHubProps> = ({
       });
   }, [filteredNutrition]);
 
-  // Personal Records (All-time across workouts)
+  // Personal Records (All-time across workouts, separated by equipment & excluding warmups/skipped)
   const personalRecords = useMemo(() => {
     const map = new Map<
       string,
       {
+        key: string;
         name: string;
+        equipment: string;
+        weightModeLabel: string;
         muscleGroup?: string;
         maxWeight: number;
         bestRepsAtMax: number;
@@ -170,9 +180,13 @@ export const OverviewHub: React.FC<OverviewHubProps> = ({
 
     for (const wo of workouts) {
       for (const ex of wo.exercises) {
-        const key = ex.name.trim().toLowerCase();
-        if (!key) continue;
+        if (ex.skipped || !ex.name.trim()) continue;
+        const eq = normalizeEquipment(ex.equipment);
+        const key = getExerciseVariantKey(ex.name, eq);
+        const weightModeLabel = getWeightModeShortLabel(ex.weightMode);
+
         for (const s of ex.sets) {
+          if (normalizeSetType(s.setType) === 'warmup') continue;
           if (!s.completed && s.weight === 0) continue;
           const est1RM =
             s.reps > 0 ? Math.round(s.weight * (1 + s.reps / 30) * 10) / 10 : s.weight;
@@ -183,7 +197,10 @@ export const OverviewHub: React.FC<OverviewHubProps> = ({
             (s.weight === current.maxWeight && s.reps > current.bestRepsAtMax)
           ) {
             map.set(key, {
+              key,
               name: ex.name.trim(),
+              equipment: eq,
+              weightModeLabel,
               muscleGroup: ex.muscleGroup,
               maxWeight: s.weight,
               bestRepsAtMax: s.reps,
@@ -199,7 +216,12 @@ export const OverviewHub: React.FC<OverviewHubProps> = ({
 
     const q = prSearch.trim().toLowerCase();
     return Array.from(map.values())
-      .filter((r) => !q || r.name.toLowerCase().includes(q))
+      .filter(
+        (r) =>
+          !q ||
+          r.name.toLowerCase().includes(q) ||
+          r.equipment.toLowerCase().includes(q)
+      )
       .sort((a, b) => b.maxWeight - a.maxWeight);
   }, [workouts, prSearch]);
 
@@ -407,9 +429,12 @@ export const OverviewHub: React.FC<OverviewHubProps> = ({
               </thead>
               <tbody className="divide-y divide-zinc-800/70">
                 {personalRecords.slice(0, 15).map((pr) => (
-                  <tr key={pr.name} className="hover:bg-zinc-950/40">
+                  <tr key={pr.key} className="hover:bg-zinc-950/40">
                     <td className="py-2.5 pr-3 font-medium text-white">
-                      {pr.name}
+                      <div>{pr.name}</div>
+                      <div className="text-[11px] text-zinc-400 font-normal">
+                        {pr.equipment} • {pr.weightModeLabel}
+                      </div>
                     </td>
                     <td className="py-2.5 pr-3 text-emerald-400 font-semibold">
                       {pr.maxWeight} kg × {pr.bestRepsAtMax}

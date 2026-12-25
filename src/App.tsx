@@ -6,6 +6,7 @@ import { getPhotoScheduleStatus } from './utils/photoSchedule';
 import {
   ensureInitialSeed,
   savePreferences,
+  subscribeExerciseSettings,
   subscribeMealTemplates,
   subscribeNutritionLogs,
   subscribePreferences,
@@ -46,6 +47,7 @@ export const App: React.FC = () => {
   const [workouts, setWorkouts] = useState<WorkoutLog[]>([]);
   const [nutritionLogs, setNutritionLogs] = useState<Record<string, NutritionLog>>({});
   const [progressPhotos, setProgressPhotos] = useState<ProgressPhotoEntry[]>([]);
+  const [exerciseSettings, setExerciseSettings] = useState<Record<string, string>>({});
   const [preferences, setPreferences] = useState<UserPreferences>(DEFAULT_PREFERENCES);
 
   // Rest timer trigger
@@ -95,6 +97,7 @@ export const App: React.FC = () => {
     const unsubWorkouts = subscribeWorkouts(uid, setWorkouts);
     const unsubNutrition = subscribeNutritionLogs(uid, setNutritionLogs);
     const unsubPhotos = subscribeProgressPhotos(uid, setProgressPhotos);
+    const unsubExSettings = subscribeExerciseSettings(uid, setExerciseSettings);
     const unsubPrefs = subscribePreferences(uid, setPreferences);
 
     return () => {
@@ -103,6 +106,7 @@ export const App: React.FC = () => {
       unsubWorkouts();
       unsubNutrition();
       unsubPhotos();
+      unsubExSettings();
       unsubPrefs();
     };
   }, [user]);
@@ -176,6 +180,7 @@ export const App: React.FC = () => {
           uid={user.uid}
           routines={routines}
           workouts={workouts}
+          exerciseSettings={exerciseSettings}
           onStartRestTimer={() => setRestTimerTrigger((k) => k + 1)}
         />
       )}

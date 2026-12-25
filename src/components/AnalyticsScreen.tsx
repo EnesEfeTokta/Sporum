@@ -26,6 +26,12 @@ import type {
   WorkoutLog,
 } from '../types';
 import { formatShortDateTr } from '../utils/date';
+import {
+  formatExerciseVariantLabel,
+  getExerciseVariantKey,
+  getWeightModeLabel,
+  normalizeSetType,
+} from '../utils/workoutHelpers';
 import { ProgressPhotosSection } from './ProgressPhotosSection';
 import { OverviewHub } from './OverviewHub';
 
@@ -51,29 +57,47 @@ export const AnalyticsScreen: React.FC<AnalyticsScreenProps> = ({
   useEffect(() => {
     setSubView(initialSubView);
   }, [initialSubView]);
-  // Unique exercise names across all workouts
-  const exerciseNames = useMemo(() => {
-    const set = new Set<string>();
+  // Unique (exercise + equipment) variants across all workouts
+  const exerciseVariants = useMemo(() => {
+    const map = new Map<
+      string,
+      { key: string; label: string; weightModeLabel: string }
+    >();
     workouts.forEach((wo) => {
       wo.exercises.forEach((ex) => {
-        if (ex.name.trim()) set.add(ex.name.trim());
+        if (!ex.name.trim() || ex.skipped) return;
+        const key = getExerciseVariantKey(ex.name, ex.equipment);
+        if (!map.has(key)) {
+          map.set(key, {
+            key,
+            label: formatExerciseVariantLabel(ex.name, ex.equipment),
+            weightModeLabel: getWeightModeLabel(ex.weightMode),
+          });
+        }
       });
     });
-    return Array.from(set).sort((a, b) => a.localeCompare(b, 'tr'));
+    return Array.from(map.values()).sort((a, b) =>
+      a.label.localeCompare(b.label, 'tr')
+    );
   }, [workouts]);
 
-  const [selectedExercise, setSelectedExercise] = useState<string>('');
+  const [selectedVariantKey, setSelectedVariantKey] = useState<string>('');
+  const [excludeWarmups, setExcludeWarmups] = useState<boolean>(true);
 
   useEffect(() => {
-    if (!selectedExercise && exerciseNames.length > 0) {
-      setSelectedExercise(exerciseNames[0]);
+    if (!selectedVariantKey && exerciseVariants.length > 0) {
+      setSelectedVariantKey(exerciseVariants[0].key);
     }
-  }, [exerciseNames, selectedExercise]);
+  }, [exerciseVariants, selectedVariantKey]);
+
+  const selectedVariantMeta = useMemo(
+    () => exerciseVariants.find((v) => v.key === selectedVariantKey),
+    [exerciseVariants, selectedVariantKey]
+  );
 
   // Exercise progression data (chronological)
   const exerciseSeries = useMemo(() => {
-    if (!selectedExercise) return [];
-    const target = selectedExercise.toLowerCase();
+    if (!selectedVariantKey) return [];
     const sorted = [...workouts].sort((a, b) => a.date.localeCompare(b.date));
 
     const points: {
@@ -86,7 +110,9 @@ export const AnalyticsScreen: React.FC<AnalyticsScreenProps> = ({
 
     for (const wo of sorted) {
       const matching = wo.exercises.filter(
-        (ex) => ex.name.trim().toLowerCase() === target
+        (ex) =>
+          !ex.skipped &&
+          getExerciseVariantKey(ex.name, ex.equipment) === selectedVariantKey
       );
       if (matching.length === 0) continue;
 
@@ -97,10 +123,13 @@ export const AnalyticsScreen: React.FC<AnalyticsScreenProps> = ({
       for (const ex of matching) {
         for (const s of ex.sets) {
           if (!s.completed && s.weight === 0) continue;
+          if (excludeWarmups && normalizeSetType(s.setType) === 'warmup') continue;
+
           if (s.weight > maxWeight) maxWeight = s.weight;
-          // Epley formula: weight * (1 + reps / 30)
           const est1rm =
-            s.reps > 0 ? Math.round(s.weight * (1 + s.reps / 30) * 10) / 10 : s.weight;
+            s.reps > 0
+              ? Math.round(s.weight * (1 + s.reps / 30) * 10) / 10
+              : s.weight;
           if (est1rm > best1RM) best1RM = est1rm;
           totalVolume += s.weight * s.reps;
         }
@@ -118,7 +147,7 @@ export const AnalyticsScreen: React.FC<AnalyticsScreenProps> = ({
     }
 
     return points;
-  }, [workouts, selectedExercise]);
+  }, [workouts, selectedVariantKey, excludeWarmups]);
 
   // Weight & Calorie correlation data
   const weightCalorieSeries = useMemo(() => {
@@ -200,23 +229,39 @@ export const AnalyticsScreen: React.FC<AnalyticsScreenProps> = ({
       {/* Exercise Progress Section */}
       <div className="rounded-2xl border border-zinc-800 bg-zinc-900/75 p-4 sm:p-5 space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <Dumbbell className="w-5 h-5 text-emerald-400" />
-            <h3 className="font-semibold text-base text-white">Hareket Gelişimi</h3>
+          <div className="space-y-1">
+            <div className="flex items-center gap-2">
+              <Dumbbell className="w-5 h-5 text-emerald-400" />
+              <h3 className="font-semibold text-base text-white">Hareket Gelişimi</h3>
+              {selectedVariantMeta && (
+                <span className="text-[11px] font-medium px-2 py-0.5 rounded-md bg-zinc-800 text-zinc-300">
+                  {selectedVariantMeta.weightModeLabel}
+                </span>
+              )}
+            </div>
+            <label className="inline-flex items-center gap-2 text-xs text-zinc-400 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={excludeWarmups}
+                onChange={(e) => setExcludeWarmups(e.target.checked)}
+                className="accent-emerald-500 w-3.5 h-3.5"
+              />
+              Isınma setlerini (I) grafikten hariç tut
+            </label>
           </div>
 
           <select
-            value={selectedExercise}
-            onChange={(e) => setSelectedExercise(e.target.value)}
-            disabled={exerciseNames.length === 0}
-            className="min-h-[44px] px-3.5 rounded-xl bg-zinc-950 border border-zinc-800 text-sm text-zinc-100 focus:outline-none focus:border-emerald-500 min-w-[220px]"
+            value={selectedVariantKey}
+            onChange={(e) => setSelectedVariantKey(e.target.value)}
+            disabled={exerciseVariants.length === 0}
+            className="min-h-[44px] px-3.5 rounded-xl bg-zinc-950 border border-zinc-800 text-sm text-zinc-100 focus:outline-none focus:border-emerald-500 min-w-[240px]"
           >
-            {exerciseNames.length === 0 ? (
+            {exerciseVariants.length === 0 ? (
               <option value="">Henüz antrenman kaydı yok</option>
             ) : (
-              exerciseNames.map((name) => (
-                <option key={name} value={name}>
-                  {name}
+              exerciseVariants.map((v) => (
+                <option key={v.key} value={v.key}>
+                  {v.label}
                 </option>
               ))
             )}
