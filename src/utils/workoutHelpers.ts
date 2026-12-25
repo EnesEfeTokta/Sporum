@@ -1,4 +1,4 @@
-import type { SetType, WeightUnitMode } from '../types';
+import type { RoutineDay, SetType, WeightUnitMode, WorkoutLog } from '../types';
 
 export function normalizeEquipment(equipment?: string): string {
   const trimmed = equipment?.trim();
@@ -88,4 +88,47 @@ export function nextSetType(current?: SetType): SetType {
   const norm = normalizeSetType(current);
   const idx = SET_TYPE_CYCLE.indexOf(norm);
   return SET_TYPE_CYCLE[(idx + 1) % SET_TYPE_CYCLE.length];
+}
+
+export function isRestWorkoutLog(wo: WorkoutLog): boolean {
+  if (wo.isRestDay) return true;
+  if (wo.routineName.trim().toLowerCase().includes('dinlenme')) return true;
+  return false;
+}
+
+/**
+ * Computes the next active routine in the queue based solely on the most recent
+ * completed non-rest workout (ignoring calendar gaps and rest logs).
+ */
+export function getNextQueueRoutine(
+  activeRoutines: RoutineDay[],
+  workouts: WorkoutLog[]
+): RoutineDay | null {
+  if (activeRoutines.length === 0) return null;
+
+  // Sort workouts chronologically descending (by date, then createdAt)
+  const sortedActiveWorkouts = workouts
+    .filter((w) => !isRestWorkoutLog(w))
+    .sort((a, b) => {
+      const dateCmp = b.date.localeCompare(a.date);
+      if (dateCmp !== 0) return dateCmp;
+      return (b.createdAt ?? 0) - (a.createdAt ?? 0);
+    });
+
+  const lastWo = sortedActiveWorkouts[0];
+  if (!lastWo) return activeRoutines[0];
+
+  // Match by routineName first (handles 6-day -> 5-day dayOrder shifts cleanly)
+  const lastName = lastWo.routineName.trim().toLowerCase();
+  let lastIdx = activeRoutines.findIndex(
+    (r) => r.name.trim().toLowerCase() === lastName
+  );
+
+  // Fallback to dayOrder if user renamed the routine
+  if (lastIdx === -1 && typeof lastWo.dayOrder === 'number') {
+    lastIdx = activeRoutines.findIndex((r) => r.dayOrder === lastWo.dayOrder);
+  }
+
+  if (lastIdx === -1) return activeRoutines[0];
+  return activeRoutines[(lastIdx + 1) % activeRoutines.length];
 }

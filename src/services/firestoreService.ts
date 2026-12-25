@@ -17,9 +17,11 @@ import {
   DEFAULT_ROUTINES,
 } from '../data/defaultRoutines';
 import {
+  isRestWorkoutLog,
   normalizeEquipment,
   normalizeSetType,
 } from '../utils/workoutHelpers';
+import { getTodayDateString } from '../utils/date';
 import type {
   MealEntry,
   MealTemplate,
@@ -182,6 +184,76 @@ export async function seedDefaultRoutinesAndMeals(uid: string): Promise<void> {
   batch.set(prefRef, DEFAULT_PREFERENCES, { merge: true });
 
   await batch.commit();
+}
+
+/**
+ * Migrates any legacy 6-day routine (with fixed Rest Day) into the 5-day active queue
+ * while preserving user-customized exercises, and removes today's / 2026-12-25 unnecessary Rest Day logs.
+ */
+export async function realignWorkoutCycle(
+  uid: string
+): Promise<{ removedRestLogs: number }> {
+  const [routinesSnap, workoutsSnap] = await Promise.all([
+    getDocs(collection(db, 'users', uid, 'routines')),
+    getDocs(collection(db, 'users', uid, 'workouts')),
+  ]);
+
+  const existingActive: RoutineDay[] = [];
+  routinesSnap.forEach((d) => {
+    const data = d.data() as Omit<RoutineDay, 'id'>;
+    if (!data.isRestDay && !data.name.toLowerCase().includes('dinlenme')) {
+      existingActive.push({ ...data, id: d.id });
+    }
+  });
+  existingActive.sort((a, b) => a.dayOrder - b.dayOrder);
+
+  const nextRoutines: Omit<RoutineDay, 'id'>[] =
+    existingActive.length >= 5
+      ? existingActive.slice(0, 5).map((r, idx) => ({
+          dayOrder: idx + 1,
+          name: r.name,
+          isRestDay: false,
+          exercises: r.exercises,
+        }))
+      : DEFAULT_ROUTINES.map((def, idx) => {
+          const match = existingActive.find(
+            (e) => e.name.trim().toLowerCase() === def.name.trim().toLowerCase()
+          );
+          return {
+            dayOrder: idx + 1,
+            name: match?.name ?? def.name,
+            isRestDay: false,
+            exercises: match?.exercises ?? def.exercises,
+          };
+        });
+
+  const batch = writeBatch(db);
+  const now = Date.now();
+
+  // Delete all existing routine docs and write clean day_1..day_5
+  routinesSnap.forEach((d) => {
+    batch.delete(d.ref);
+  });
+
+  nextRoutines.forEach((r) => {
+    const ref = doc(db, 'users', uid, 'routines', `day_${r.dayOrder}`);
+    batch.set(ref, { ...r, updatedAt: now });
+  });
+
+  // Remove unnecessary Dinlenme logs on 2026-12-25 or today
+  const today = getTodayDateString();
+  let removedRestLogs = 0;
+  workoutsSnap.forEach((d) => {
+    const data = d.data() as Omit<WorkoutLog, 'id'>;
+    const wo: WorkoutLog = { ...data, id: d.id };
+    if (isRestWorkoutLog(wo) && (wo.date === '2026-12-25' || wo.date === today)) {
+      batch.delete(d.ref);
+      removedRestLogs += 1;
+    }
+  });
+
+  await batch.commit();
+  return { removedRestLogs };
 }
 
 // --- Routines CRUD ---

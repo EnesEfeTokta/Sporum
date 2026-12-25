@@ -42,13 +42,6 @@ export const DEFAULT_ROUTINES: Omit<RoutineDay, 'id'>[] = [
   },
   {
     dayOrder: 3,
-    name: 'Dinlenme (Rest Day)',
-    isRestDay: true,
-    notes: 'Dinlenme ve toparlanma günü. İsteğe bağlı hafif kardiyo veya esneme.',
-    exercises: [],
-  },
-  {
-    dayOrder: 4,
     name: 'Pull 2',
     isRestDay: false,
     exercises: [
@@ -61,7 +54,7 @@ export const DEFAULT_ROUTINES: Omit<RoutineDay, 'id'>[] = [
     ],
   },
   {
-    dayOrder: 5,
+    dayOrder: 4,
     name: 'Push 2',
     isRestDay: false,
     exercises: [
@@ -73,7 +66,7 @@ export const DEFAULT_ROUTINES: Omit<RoutineDay, 'id'>[] = [
     ],
   },
   {
-    dayOrder: 6,
+    dayOrder: 5,
     name: 'Legs',
     isRestDay: false,
     exercises: [

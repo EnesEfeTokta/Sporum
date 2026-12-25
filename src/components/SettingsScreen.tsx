@@ -7,11 +7,13 @@ import {
   Sparkles,
   Save,
   Check,
+  RefreshCw,
 } from 'lucide-react';
 import type { MealTemplate, UserPreferences } from '../types';
 import {
   deleteMealTemplate,
   exportAllUserData,
+  realignWorkoutCycle,
   saveMealTemplate,
   savePreferences,
   seedDefaultRoutinesAndMeals,
@@ -49,6 +51,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
 
   const [exporting, setExporting] = useState(false);
   const [seeding, setSeeding] = useState(false);
+  const [realigning, setRealigning] = useState(false);
+  const [realignNote, setRealignNote] = useState<string | null>(null);
 
   useEffect(() => {
     setTargetCalories(String(preferences.targetCalories));
@@ -117,6 +121,21 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
       await seedDefaultRoutinesAndMeals(uid);
     } finally {
       setSeeding(false);
+    }
+  };
+
+  const handleRealign = async () => {
+    setRealigning(true);
+    setRealignNote(null);
+    try {
+      const { removedRestLogs } = await realignWorkoutCycle(uid);
+      setRealignNote(
+        removedRestLogs > 0
+          ? `5'li döngü hizalandı ve ${removedRestLogs} dinlenme kaydı temizlendi.`
+          : "5'li aktif antrenman döngüsü hizalandı."
+      );
+    } finally {
+      setRealigning(false);
     }
   };
 
@@ -291,33 +310,49 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
       </div>
 
       {/* Backup & Seed Actions */}
-      <div className="rounded-2xl border border-zinc-800 bg-zinc-900/75 p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h3 className="font-semibold text-base text-white">Veri Yedekleme &amp; Varsayılanlar</h3>
-          <p className="text-xs text-zinc-400">
-            Tüm antrenman, beslenme ve program verilerini JSON olarak indir.
+      <div className="rounded-2xl border border-zinc-800 bg-zinc-900/75 p-4 sm:p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="font-semibold text-base text-white">Veri Yedekleme &amp; Döngü Hizalama</h3>
+            <p className="text-xs text-zinc-400">
+              Eski 6'lı döngüyü mevcut hareketlerini koruyarak 5'li aktif kuyruğa çevir veya JSON yedeği indir.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              disabled={realigning}
+              onClick={handleRealign}
+              className="min-h-[44px] px-4 rounded-xl border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 text-sm font-medium flex items-center gap-2"
+            >
+              <RefreshCw className={`w-4 h-4 ${realigning ? 'animate-spin' : ''}`} />
+              {realigning ? 'Hizalanıyor...' : 'Döngüyü Yeniden Hizala'}
+            </button>
+            <button
+              type="button"
+              disabled={seeding}
+              onClick={handleSeedDefaults}
+              className="min-h-[44px] px-4 rounded-xl border border-zinc-700 hover:bg-zinc-800 text-zinc-200 text-sm font-medium flex items-center gap-2"
+            >
+              <Sparkles className="w-4 h-4 text-emerald-400" />
+              {seeding ? 'Yükleniyor...' : 'Varsayılan Programı Yükle'}
+            </button>
+            <button
+              type="button"
+              disabled={exporting}
+              onClick={handleExportJson}
+              className="min-h-[44px] px-4 rounded-xl bg-sky-500 hover:bg-sky-400 text-zinc-950 font-semibold text-sm flex items-center gap-2"
+            >
+              <Download className="w-4 h-4" />
+              {exporting ? 'Hazırlanıyor...' : 'JSON Dışa Aktar'}
+            </button>
+          </div>
+        </div>
+        {realignNote && (
+          <p className="text-xs text-emerald-300 bg-emerald-500/10 border border-emerald-500/30 rounded-lg px-3 py-2">
+            {realignNote}
           </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2.5">
-          <button
-            type="button"
-            disabled={seeding}
-            onClick={handleSeedDefaults}
-            className="min-h-[44px] px-4 rounded-xl border border-zinc-700 hover:bg-zinc-800 text-zinc-200 text-sm font-medium flex items-center gap-2"
-          >
-            <Sparkles className="w-4 h-4 text-emerald-400" />
-            {seeding ? 'Yükleniyor...' : 'Varsayılan Programı Yükle'}
-          </button>
-          <button
-            type="button"
-            disabled={exporting}
-            onClick={handleExportJson}
-            className="min-h-[44px] px-4 rounded-xl bg-sky-500 hover:bg-sky-400 text-zinc-950 font-semibold text-sm flex items-center gap-2"
-          >
-            <Download className="w-4 h-4" />
-            {exporting ? 'Hazırlanıyor...' : 'JSON Dışa Aktar'}
-          </button>
-        </div>
+        )}
       </div>
     </div>
   );

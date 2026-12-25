@@ -22,6 +22,8 @@ import {
   Unlink,
   StickyNote,
   Wrench,
+  Edit3,
+  RefreshCw,
 } from 'lucide-react';
 import {
   EQUIPMENT_PRESETS,
@@ -35,21 +37,25 @@ import { formatFullDateTr, getTodayDateString } from '../utils/date';
 import { primeAudio } from '../utils/sound';
 import {
   deleteWorkoutLog,
+  realignWorkoutCycle,
   saveExerciseSetting,
   saveWorkoutLog,
   seedDefaultRoutinesAndMeals,
 } from '../services/firestoreService';
 import {
   getExerciseVariantKey,
+  getNextQueueRoutine,
   getWeightModeLabel,
   getWeightModeShortLabel,
   inferEquipmentFromName,
   inferWeightMode,
+  isRestWorkoutLog,
   nextSetType,
   normalizeEquipment,
   normalizeSetType,
   SET_TYPE_META,
 } from '../utils/workoutHelpers';
+import { EditWorkoutModal } from './EditWorkoutModal';
 
 interface WorkoutScreenProps {
   uid: string;
@@ -85,6 +91,8 @@ export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({
   const [customEquipmentInput, setCustomEquipmentInput] = useState('');
   const [openSettingIdx, setOpenSettingIdx] = useState<number | null>(null);
   const [settingDraft, setSettingDraft] = useState('');
+  const [editingWorkout, setEditingWorkout] = useState<WorkoutLog | null>(null);
+  const [realigning, setRealigning] = useState(false);
 
   const draftStorageKey = `sporum_active_workout_${uid}`;
 
@@ -149,14 +157,47 @@ export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({
     startedAt,
   ]);
 
-  // Determine the next dayOrder in the 6-day cycle
-  const nextDayOrder = useMemo(() => {
-    if (routines.length === 0) return 1;
-    const lastWithDay = workouts.find((w) => typeof w.dayOrder === 'number');
-    if (!lastWithDay || !lastWithDay.dayOrder) return routines[0].dayOrder;
-    const maxOrder = Math.max(...routines.map((r) => r.dayOrder));
-    return lastWithDay.dayOrder >= maxOrder ? 1 : lastWithDay.dayOrder + 1;
-  }, [routines, workouts]);
+  // Active 5-day queue (excludes any legacy fixed Rest Day card)
+  const activeRoutines = useMemo(
+    () =>
+      routines.filter(
+        (r) => !r.isRestDay && !r.name.trim().toLowerCase().includes('dinlenme')
+      ),
+    [routines]
+  );
+
+  // Determine the next routine in the queue based on the last completed active workout
+  const nextRoutine = useMemo(
+    () => getNextQueueRoutine(activeRoutines, workouts),
+    [activeRoutines, workouts]
+  );
+
+  const handleLogRestToday = async () => {
+    await saveWorkoutLog(uid, {
+      date: getTodayDateString(),
+      routineName: 'Dinlenme',
+      isRestDay: true,
+      durationMinutes: 0,
+      notes: 'Dinlenme ve toparlanma günü',
+      exercises: [],
+      createdAt: Date.now(),
+    });
+    setStatusMessage('Bugün dinlenme günü olarak kaydedildi. Sıradaki antrenman sıran değişmedi.');
+  };
+
+  const handleRealignCycle = async () => {
+    setRealigning(true);
+    try {
+      const { removedRestLogs } = await realignWorkoutCycle(uid);
+      setStatusMessage(
+        removedRestLogs > 0
+          ? `5'li antrenman döngüsü hizalandı ve ${removedRestLogs} gereksiz dinlenme kaydı temizlendi.`
+          : "5'li aktif antrenman döngüsü (Pull 1 → Push 1 → Pull 2 → Push 2 → Legs) hizalandı."
+      );
+    } finally {
+      setRealigning(false);
+    }
+  };
 
   // Live elapsed workout duration
   useEffect(() => {
@@ -1057,24 +1098,34 @@ export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({
     );
   }
 
-  // --- 6-Day Cycle Selection & History View ---
+  // --- 5-Day Active Queue Selection & History View ---
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-2xl font-bold tracking-tight text-white">Antrenman Döngüsü</h2>
+          <h2 className="text-2xl font-bold tracking-tight text-white">Antrenman Kuyruğu</h2>
           <p className="text-sm text-zinc-400">
-            6 günlük programında sıradaki gün otomatik olarak öne çıkarılır.
+            5 aktif antrenman günü sırayla ilerler; araya dinlenme girse de sıran kaymaz.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={startEmptyWorkout}
-          className="min-h-[44px] px-4 rounded-xl bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-sm font-medium text-white flex items-center gap-2"
-        >
-          <Plus className="w-4 h-4 text-emerald-400" />
-          Serbest Antrenman
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={handleLogRestToday}
+            className="min-h-[44px] px-3.5 rounded-xl bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/30 text-xs sm:text-sm font-medium text-sky-300 flex items-center gap-1.5"
+          >
+            <Coffee className="w-4 h-4" />
+            Bugün Dinlendim
+          </button>
+          <button
+            type="button"
+            onClick={startEmptyWorkout}
+            className="min-h-[44px] px-4 rounded-xl bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs sm:text-sm font-medium text-white flex items-center gap-2"
+          >
+            <Plus className="w-4 h-4 text-emerald-400" />
+            Serbest Antrenman
+          </button>
+        </div>
       </div>
 
       {statusMessage && (
@@ -1086,13 +1137,13 @@ export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({
         </div>
       )}
 
-      {routines.length === 0 ? (
+      {activeRoutines.length === 0 ? (
         <div className="rounded-2xl border border-zinc-800 bg-zinc-900/70 p-6 text-center space-y-4">
           <Sparkles className="w-10 h-10 text-emerald-400 mx-auto" />
           <div className="space-y-1">
             <h3 className="text-lg font-semibold text-white">Henüz Program Yüklenmemiş</h3>
             <p className="text-sm text-zinc-400 max-w-md mx-auto">
-              6 günlük Pull 1 / Push 1 / Dinlenme / Pull 2 / Push 2 / Legs döngünü ve sabit öğünlerini tek tıkla yükleyebilirsin.
+              5 günlük Pull 1 / Push 1 / Pull 2 / Push 2 / Legs kuyruğunu ve sabit öğünlerini tek tıkla yükleyebilirsin.
             </p>
           </div>
           <button
@@ -1102,13 +1153,13 @@ export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({
             className="min-h-[48px] px-6 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-semibold text-sm inline-flex items-center gap-2"
           >
             <Sparkles className="w-4 h-4" />
-            {seeding ? 'Yükleniyor...' : '6 Günlük Programı Yükle'}
+            {seeding ? 'Yükleniyor...' : '5 Günlük Programı Yükle'}
           </button>
         </div>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
-          {routines.map((routine) => {
-            const isNext = routine.dayOrder === nextDayOrder;
+          {activeRoutines.map((routine, idx) => {
+            const isNext = nextRoutine?.id === routine.id;
             return (
               <div
                 key={routine.id}
@@ -1121,7 +1172,7 @@ export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({
                 <div className="space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-semibold text-zinc-400">
-                      {routine.dayOrder}. Gün
+                      {idx + 1}. Antrenman
                     </span>
                     {isNext && (
                       <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-emerald-500 text-zinc-950">
@@ -1134,34 +1185,24 @@ export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({
                     {routine.name}
                   </h3>
 
-                  {routine.isRestDay ? (
-                    <p className="text-xs text-sky-300/90 flex items-start gap-2">
-                      <Coffee className="w-4 h-4 shrink-0 mt-0.5" />
-                      <span>
-                        {routine.notes ||
-                          'Dinlenme ve toparlanma günü (isteğe bağlı hafif kardiyo/esneme).'}
-                      </span>
-                    </p>
-                  ) : (
-                    <ul className="space-y-1.5 text-xs text-zinc-400">
-                      {routine.exercises.map((ex, idx) => (
-                        <li
-                          key={idx}
-                          className="flex items-center justify-between gap-2"
-                        >
-                          <span className="truncate">
-                            <span className="text-sky-400/90 font-medium">
-                              {ex.muscleGroup}
-                            </span>{' '}
-                            • {ex.name}
-                          </span>
-                          <span className="text-zinc-500 shrink-0">
-                            {ex.targetSets}×{ex.targetReps}
-                          </span>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
+                  <ul className="space-y-1.5 text-xs text-zinc-400">
+                    {routine.exercises.map((ex, eIdx) => (
+                      <li
+                        key={eIdx}
+                        className="flex items-center justify-between gap-2"
+                      >
+                        <span className="truncate">
+                          <span className="text-sky-400/90 font-medium">
+                            {ex.muscleGroup}
+                          </span>{' '}
+                          • {ex.name}
+                        </span>
+                        <span className="text-zinc-500 shrink-0">
+                          {ex.targetSets}×{ex.targetReps}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
                 </div>
 
                 <button
@@ -1173,17 +1214,8 @@ export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({
                       : 'bg-zinc-800 hover:bg-zinc-700 text-white'
                   }`}
                 >
-                  {routine.isRestDay ? (
-                    <>
-                      <Check className="w-4 h-4" />
-                      Dinlenme Gününü İşle
-                    </>
-                  ) : (
-                    <>
-                      <Play className="w-4 h-4 fill-current" />
-                      Antrenmanı Başlat
-                    </>
-                  )}
+                  <Play className="w-4 h-4 fill-current" />
+                  Antrenmanı Başlat
                 </button>
               </div>
             );
@@ -1212,11 +1244,28 @@ export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({
         </button>
 
         {showHistory && (
-          <div className="border-t border-zinc-800 divide-y divide-zinc-800/80">
+          <div className="border-t border-zinc-800">
+            <div className="px-4 py-2.5 bg-zinc-950/60 border-b border-zinc-800/80 flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11px] text-zinc-400">
+                Eski 6'lı döngüden kalan dinlenme şablonu veya bugünkü gereksiz dinlenme kaydı varsa tek tıkla hizalayın.
+              </span>
+              <button
+                type="button"
+                disabled={realigning}
+                onClick={handleRealignCycle}
+                className="min-h-[36px] px-3 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs font-medium text-emerald-300 flex items-center gap-1.5"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${realigning ? 'animate-spin' : ''}`} />
+                {realigning ? 'Hizalanıyor...' : "Döngüyü 5'li Sisteme Hizala"}
+              </button>
+            </div>
+
+            <div className="divide-y divide-zinc-800/80">
             {workouts.length === 0 ? (
               <p className="p-4 text-sm text-zinc-500">Henüz kayıtlı antrenman yok.</p>
             ) : (
               workouts.slice(0, 20).map((wo) => {
+                const isRest = isRestWorkoutLog(wo);
                 const totalVol = wo.exercises
                   .filter((ex) => !ex.skipped)
                   .reduce(
@@ -1235,58 +1284,88 @@ export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({
                     key={wo.id}
                     className="p-4 flex items-start justify-between gap-3 hover:bg-zinc-900/80"
                   >
-                    <div className="space-y-1">
+                    <div className="space-y-1 min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
-                        {wo.dayOrder && (
+                        {isRest ? (
+                          <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-500/30">
+                            Dinlenme
+                          </span>
+                        ) : wo.dayOrder ? (
                           <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-zinc-800 text-zinc-300">
                             {wo.dayOrder}. Gün
                           </span>
-                        )}
+                        ) : null}
                         <span className="font-semibold text-white">{wo.routineName}</span>
                         <span className="text-xs text-zinc-400">
                           {formatFullDateTr(wo.date)}
                         </span>
                       </div>
-                      <p className="text-xs text-zinc-400">
-                        {wo.exercises.filter((e) => !e.skipped).length} hareket •{' '}
-                        {wo.durationMinutes} dk
-                        {totalVol > 0 && (
-                          <>
-                            {' • Çalışma Hacmi: '}
-                            <span className="text-emerald-400 font-medium">
-                              {totalVol.toLocaleString('tr-TR')} kg
-                            </span>
-                          </>
-                        )}
-                      </p>
-                      <div className="flex flex-wrap gap-1.5 pt-0.5">
-                        {wo.exercises.slice(0, 4).map((ex, i) => (
-                          <span
-                            key={i}
-                            className="text-[10px] px-2 py-0.5 rounded bg-zinc-950 border border-zinc-800 text-zinc-400"
-                          >
-                            {ex.name} ({normalizeEquipment(ex.equipment)} •{' '}
-                            {getWeightModeLabel(ex.weightMode)})
-                          </span>
-                        ))}
-                      </div>
+                      {!isRest && (
+                        <>
+                          <p className="text-xs text-zinc-400">
+                            {wo.exercises.filter((e) => !e.skipped).length} hareket •{' '}
+                            {wo.durationMinutes} dk
+                            {totalVol > 0 && (
+                              <>
+                                {' • Çalışma Hacmi: '}
+                                <span className="text-emerald-400 font-medium">
+                                  {totalVol.toLocaleString('tr-TR')} kg
+                                </span>
+                              </>
+                            )}
+                          </p>
+                          <div className="flex flex-wrap gap-1.5 pt-0.5">
+                            {wo.exercises.slice(0, 4).map((ex, i) => (
+                              <span
+                                key={i}
+                                className="text-[10px] px-2 py-0.5 rounded bg-zinc-950 border border-zinc-800 text-zinc-400"
+                              >
+                                {ex.name} ({normalizeEquipment(ex.equipment)} •{' '}
+                                {getWeightModeLabel(ex.weightMode)})
+                              </span>
+                            ))}
+                          </div>
+                        </>
+                      )}
                       {wo.notes && <p className="text-xs text-zinc-500 italic">"{wo.notes}"</p>}
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => deleteWorkoutLog(uid, wo.id)}
-                      className="min-h-[40px] min-w-[40px] rounded-lg text-zinc-500 hover:text-rose-400 hover:bg-zinc-800 flex items-center justify-center shrink-0"
-                      title="Antrenmanı Sil"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setEditingWorkout(wo)}
+                        className="min-h-[40px] min-w-[40px] rounded-lg text-zinc-400 hover:text-sky-400 hover:bg-zinc-800 flex items-center justify-center"
+                        title="Antrenmanı Düzenle"
+                      >
+                        <Edit3 className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => deleteWorkoutLog(uid, wo.id)}
+                        className="min-h-[40px] min-w-[40px] rounded-lg text-zinc-500 hover:text-rose-400 hover:bg-zinc-800 flex items-center justify-center"
+                        title="Antrenmanı Sil"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
                   </div>
                 );
               })
             )}
+            </div>
           </div>
         )}
       </div>
+
+      {editingWorkout && (
+        <EditWorkoutModal
+          uid={uid}
+          workout={editingWorkout}
+          onClose={() => setEditingWorkout(null)}
+          onSaved={() =>
+            setStatusMessage('Antrenman kaydı güncellendi; grafikler ve referanslar yenilendi.')
+          }
+        />
+      )}
     </div>
   );
 };

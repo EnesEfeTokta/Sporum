@@ -71,8 +71,9 @@ export interface WorkoutExercise {
 export interface WorkoutLog {
   id: string;
   date: string; // YYYY-MM-DD
-  dayOrder?: number; // 1-6
+  dayOrder?: number; // 1-5
   routineName: string;
+  isRestDay?: boolean;
   durationMinutes: number;
   notes: string;
   exercises: WorkoutExercise[];
