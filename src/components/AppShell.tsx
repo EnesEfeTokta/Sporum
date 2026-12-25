@@ -102,9 +102,9 @@ export const AppShell: React.FC<AppShellProps> = ({
       </aside>
 
       {/* Mobile Top Header */}
-      <header className="md:hidden sticky top-0 z-30 bg-zinc-950/90 backdrop-blur-lg border-b border-zinc-800/80 px-4 py-3 flex items-center justify-between">
+      <header className="md:hidden sticky top-0 z-30 pt-safe bg-zinc-950/80 backdrop-blur-2xl border-b border-white/[0.08] px-4 py-2.5 flex items-center justify-between">
         <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-lg bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
+          <div className="w-8 h-8 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
             <Dumbbell className="w-4 h-4" />
           </div>
           <span className="font-bold text-base tracking-tight text-white">Sporum</span>
@@ -115,22 +115,22 @@ export const AppShell: React.FC<AppShellProps> = ({
             Çevrimdışı
           </span>
         ) : (
-          <span className="text-[11px] text-zinc-500 truncate max-w-[160px]">
+          <span className="text-[11px] text-zinc-400 truncate max-w-[160px]">
             {userEmail}
           </span>
         )}
       </header>
 
       {/* Main Content */}
-      <main className="flex-1 md:pl-64 pb-24 md:pb-10">
-        <div className="max-w-5xl mx-auto px-3 sm:px-6 py-4 sm:py-6">
+      <main className="flex-1 md:pl-64 pb-28 md:pb-10">
+        <div className="max-w-5xl mx-auto px-3.5 sm:px-6 py-4 sm:py-6">
           {children}
         </div>
       </main>
 
-      {/* Mobile Fixed Bottom Navigation (5 items) */}
-      <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-zinc-900/95 backdrop-blur-xl border-t border-zinc-800 pb-safe">
-        <div className="grid grid-cols-5 h-16">
+      {/* Mobile Fixed Bottom Navigation (5 items - Apple HIG Tab Bar) */}
+      <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-zinc-950/85 backdrop-blur-2xl border-t border-white/[0.08] pb-safe">
+        <div className="grid grid-cols-5 h-[56px]">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
@@ -139,12 +139,14 @@ export const AppShell: React.FC<AppShellProps> = ({
                 key={item.id}
                 type="button"
                 onClick={() => onTabChange(item.id)}
-                className={`flex flex-col items-center justify-center gap-1 min-h-[44px] transition-colors ${
+                className={`flex flex-col items-center justify-center gap-1 min-h-[44px] active:scale-95 transition-all ${
                   active ? 'text-emerald-400' : 'text-zinc-500 hover:text-zinc-300'
                 }`}
               >
-                <Icon className="w-5 h-5" />
-                <span className="text-[10px] font-medium leading-none">{item.label}</span>
+                <Icon className={`w-5 h-5 ${active ? 'stroke-[2.25]' : 'stroke-[1.75]'}`} />
+                <span className="text-[10px] font-medium leading-none tracking-tight">
+                  {item.label}
+                </span>
               </button>
             );
           })}

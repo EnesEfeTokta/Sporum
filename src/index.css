@@ -6,10 +6,23 @@
   html {
     color-scheme: dark;
     -webkit-tap-highlight-color: transparent;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   }
 
   body {
     overscroll-behavior-y: contain;
+    background-color: #09090b;
+  }
+
+  /* Prevent iOS Safari auto-zoom on input focus (Apple HIG >= 16px on mobile) */
+  @media (max-width: 767px) {
+    input,
+    select,
+    textarea {
+      font-size: 16px !important;
+    }
   }
 }
 
@@ -42,7 +55,11 @@
   scrollbar-width: none;
 }
 
-/* Safe area bottom padding for iOS PWA */
+/* Safe area padding for iOS PWA / notched devices */
 .pb-safe {
   padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
 }

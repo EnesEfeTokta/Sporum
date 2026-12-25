@@ -62,10 +62,10 @@ export const RestTimerBar: React.FC<RestTimerBarProps> = ({
 
   return (
     <div
-      className={`fixed bottom-[4.5rem] md:bottom-5 left-3 right-3 md:left-auto md:right-6 md:w-[420px] z-30 rounded-2xl border shadow-2xl transition-colors overflow-hidden ${
+      className={`fixed bottom-[4.75rem] md:bottom-5 left-3 right-3 md:left-auto md:right-6 md:w-[420px] z-30 rounded-2xl border shadow-2xl transition-colors overflow-hidden ${
         finishedFlash
-          ? 'bg-emerald-950/95 border-emerald-400 text-emerald-100'
-          : 'bg-zinc-900/95 border-zinc-700/80 text-zinc-100 backdrop-blur-xl'
+          ? 'bg-emerald-950/95 border-emerald-400/80 text-emerald-100 backdrop-blur-2xl'
+          : 'bg-zinc-900/90 border-white/15 text-zinc-100 backdrop-blur-2xl'
       }`}
     >
       {/* Progress bar */}
@@ -94,7 +94,7 @@ export const RestTimerBar: React.FC<RestTimerBarProps> = ({
               <p className="text-[11px] uppercase tracking-wider text-zinc-400 font-medium">
                 {finishedFlash ? 'Dinlenme Bitti!' : 'Dinlenme Sayacı'}
               </p>
-              <p className="text-2xl font-bold font-mono leading-none mt-0.5">{formatted}</p>
+              <p className="text-2xl font-bold font-mono tabular-nums leading-none mt-0.5">{formatted}</p>
             </div>
           </div>
 

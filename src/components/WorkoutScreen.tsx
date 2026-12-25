@@ -519,15 +519,18 @@ export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({
     );
     const totalCount = activeExercises.reduce((acc, ex) => acc + ex.sets.length, 0);
 
+    const progressPct =
+      totalCount > 0 ? Math.round((completedCount / totalCount) * 100) : 0;
+
     return (
-      <div className="space-y-5 pb-28">
-        {/* Top Bar */}
-        <div className="rounded-2xl border border-zinc-800 bg-zinc-900/80 p-4 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex-1 min-w-[200px]">
+      <div className="space-y-4 pb-32">
+        {/* Sticky Apple-HIG Frosted Active Workout Header */}
+        <div className="sticky top-[52px] md:top-2 z-20 rounded-2xl border border-white/10 bg-zinc-900/85 backdrop-blur-2xl p-3.5 sm:p-4 space-y-2.5 shadow-xl">
+          <div className="flex items-center justify-between gap-2.5">
+            <div className="flex-1 min-w-0">
               <div className="flex items-center gap-2">
                 {activeDayOrder !== undefined && (
-                  <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+                  <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 shrink-0">
                     {activeDayOrder}. Gün
                   </span>
                 )}
@@ -535,36 +538,36 @@ export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({
                   type="text"
                   value={activeRoutineName}
                   onChange={(e) => setActiveRoutineName(e.target.value)}
-                  className="flex-1 bg-transparent text-xl font-bold text-white focus:outline-none border-b border-transparent focus:border-emerald-500 pb-0.5"
+                  className="w-full min-w-0 bg-transparent text-lg sm:text-xl font-bold text-white focus:outline-none border-b border-transparent focus:border-emerald-500 truncate"
                 />
               </div>
-              <div className="flex flex-wrap items-center gap-3 mt-1.5 text-xs text-zinc-400">
+              <div className="flex flex-wrap items-center gap-2.5 mt-1 text-xs text-zinc-400 tabular-nums">
                 <span className="inline-flex items-center gap-1">
                   <Clock className="w-3.5 h-3.5 text-emerald-400" />
                   {elapsedMinutes} dk
                 </span>
                 {!activeIsRestDay && (
                   <span>
-                    Set: {completedCount}/{totalCount}
+                    Set: <strong className="text-zinc-200">{completedCount}/{totalCount}</strong>
                   </span>
                 )}
                 <input
                   type="date"
                   value={workoutDate}
                   onChange={(e) => setWorkoutDate(e.target.value)}
-                  className="bg-zinc-950 border border-zinc-800 rounded-lg px-2 py-1 text-xs text-zinc-300"
+                  className="bg-zinc-950/80 border border-zinc-800 rounded-lg px-2 py-0.5 text-xs text-zinc-300"
                 />
               </div>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 shrink-0">
               <button
                 type="button"
                 onClick={() => {
                   setActiveRoutineName(null);
                   setStartedAt(null);
                 }}
-                className="min-h-[44px] px-3.5 rounded-xl border border-zinc-700 text-zinc-300 hover:bg-zinc-800 text-sm font-medium"
+                className="min-h-[44px] px-3 rounded-xl border border-zinc-700/80 text-zinc-300 hover:bg-zinc-800 active:scale-95 text-xs sm:text-sm font-medium transition-transform"
               >
                 İptal
               </button>
@@ -572,13 +575,22 @@ export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({
                 type="button"
                 disabled={saving || (!activeIsRestDay && exercises.length === 0)}
                 onClick={handleSaveWorkout}
-                className="min-h-[44px] px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-zinc-950 font-semibold text-sm flex items-center gap-2"
+                className="min-h-[44px] px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 active:scale-95 disabled:opacity-50 text-zinc-950 font-semibold text-xs sm:text-sm flex items-center gap-1.5 transition-transform"
               >
                 <Save className="w-4 h-4" />
-                {saving ? 'Kaydediliyor...' : 'Bitir & Kaydet'}
+                <span>{saving ? 'Kaydediliyor...' : 'Bitir'}</span>
               </button>
             </div>
           </div>
+
+          {!activeIsRestDay && totalCount > 0 && (
+            <div className="h-1 w-full rounded-full bg-zinc-800 overflow-hidden">
+              <div
+                className="h-full bg-emerald-500 transition-all duration-300"
+                style={{ width: `${progressPct}%` }}
+              />
+            </div>
+          )}
 
           <input
             type="text"
@@ -589,7 +601,7 @@ export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({
                 ? 'Dinlenme günü notu (örn. 30 dk yürüyüş, mobilite/esneme)...'
                 : 'Antrenman notu (örn. enerji yüksek, son sette drop set)...'
             }
-            className="w-full min-h-[44px] px-3.5 rounded-xl bg-zinc-950 border border-zinc-800 text-sm text-zinc-200 placeholder:text-zinc-600 focus:outline-none focus:border-emerald-500"
+            className="w-full min-h-[44px] px-3.5 rounded-xl bg-zinc-950/90 border border-zinc-800/90 text-sm text-zinc-200 placeholder:text-zinc-600 focus:outline-none focus:border-emerald-500"
           />
         </div>
 
@@ -850,18 +862,18 @@ export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({
 
                       {!ex.skipped && (
                         <>
-                          {/* Column labels */}
-                          <div className="grid grid-cols-12 gap-2 text-[11px] font-medium text-zinc-500 px-1">
-                            <div className="col-span-2 text-center">Set / Tip</div>
-                            <div className="col-span-4">
+                          {/* Column labels (Apple HIG aligned 5-slot layout) */}
+                          <div className="flex items-center gap-2 text-[11px] font-medium text-zinc-500 px-1.5">
+                            <div className="w-11 shrink-0 text-center">Set</div>
+                            <div className="flex-1 min-w-0 text-center">
                               {getWeightModeShortLabel(ex.weightMode)} (kg)
                             </div>
-                            <div className="col-span-3">Tekrar</div>
-                            <div className="col-span-1 text-center">RIR</div>
-                            <div className="col-span-2 text-right">Tamam</div>
+                            <div className="flex-1 min-w-0 text-center">Tekrar</div>
+                            <div className="w-12 shrink-0 text-center">RIR</div>
+                            <div className="w-12 shrink-0 text-center">✓</div>
                           </div>
 
-                          <div className="space-y-2.5">
+                          <div className="space-y-3">
                             {ex.sets.map((set, setIdx) => {
                               const prevSet =
                                 prevSets?.[setIdx] ?? prevSets?.[prevSets.length - 1];
@@ -869,7 +881,7 @@ export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({
                               const typeMeta = SET_TYPE_META[sType];
 
                               return (
-                                <div key={setIdx} className="space-y-1">
+                                <div key={setIdx} className="space-y-1.5">
                                   {(prevSet || ex.sets.length > 1) && (
                                     <div className="flex items-center justify-between px-1">
                                       {prevSet ? (
@@ -881,7 +893,7 @@ export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({
                                               reps: prevSet.reps,
                                             })
                                           }
-                                          className="inline-flex items-center gap-1.5 text-[11px] text-zinc-400 hover:text-emerald-400 bg-zinc-800/70 hover:bg-emerald-500/10 border border-zinc-700/60 rounded-full px-2.5 py-0.5 transition-colors"
+                                          className="inline-flex items-center gap-1.5 text-[11px] text-zinc-400 hover:text-emerald-400 active:scale-95 bg-zinc-800/70 hover:bg-emerald-500/10 border border-white/[0.06] rounded-full px-2.5 py-1 transition-all tabular-nums"
                                           title="Önceki değeri kopyala"
                                         >
                                           <Copy className="w-3 h-3" />
@@ -898,7 +910,7 @@ export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({
                                           onClick={() =>
                                             removeSetFromExercise(exIdx, setIdx)
                                           }
-                                          className="text-[11px] text-zinc-600 hover:text-rose-400 px-1"
+                                          className="text-[11px] text-zinc-500 hover:text-rose-400 px-2 py-0.5"
                                         >
                                           Seti sil
                                         </button>
@@ -907,100 +919,90 @@ export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({
                                   )}
 
                                   <div
-                                    className={`grid grid-cols-12 gap-1.5 sm:gap-2 items-center rounded-xl p-1.5 transition-colors ${
+                                    className={`flex items-center gap-2 rounded-2xl p-1.5 transition-colors ${
                                       set.completed
-                                        ? 'bg-emerald-500/10 border border-emerald-500/30'
+                                        ? 'bg-emerald-500/10 border border-emerald-500/35'
                                         : sType === 'warmup'
-                                        ? 'bg-sky-950/20 border border-sky-500/25'
-                                        : 'bg-zinc-950/60 border border-zinc-800/80'
+                                        ? 'bg-sky-950/25 border border-sky-500/25'
+                                        : 'bg-zinc-950/70 border border-white/[0.07]'
                                     }`}
                                   >
                                     {/* Set Number + Clickable Set Type Badge (N / I / D / F) */}
-                                    <div className="col-span-2 flex justify-center">
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          updateSet(exIdx, setIdx, {
-                                            setType: nextSetType(sType),
-                                          })
-                                        }
-                                        title={`${typeMeta.label} — değiştirmek için dokun`}
-                                        className={`min-h-[44px] w-full rounded-lg border text-xs font-bold flex items-center justify-center gap-1 transition-colors ${typeMeta.badgeClass}`}
-                                      >
-                                        <span>{set.setNumber}</span>
-                                        <span className="text-[10px] opacity-90">
-                                          {typeMeta.code}
-                                        </span>
-                                      </button>
-                                    </div>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        updateSet(exIdx, setIdx, {
+                                          setType: nextSetType(sType),
+                                        })
+                                      }
+                                      title={`${typeMeta.label} — değiştirmek için dokun`}
+                                      className={`w-11 min-h-[48px] shrink-0 rounded-xl border text-xs font-bold flex items-center justify-center gap-0.5 active:scale-95 transition-all tabular-nums ${typeMeta.badgeClass}`}
+                                    >
+                                      <span>{set.setNumber}</span>
+                                      <span className="text-[10px] opacity-90">
+                                        {typeMeta.code}
+                                      </span>
+                                    </button>
 
-                                    <div className="col-span-4">
-                                      <input
-                                        type="number"
-                                        inputMode="decimal"
-                                        step="0.5"
-                                        min="0"
-                                        value={set.weight || ''}
-                                        placeholder="0"
-                                        onChange={(e) =>
-                                          updateSet(exIdx, setIdx, {
-                                            weight: parseFloat(e.target.value) || 0,
-                                          })
-                                        }
-                                        className="w-full min-h-[44px] px-2 rounded-lg bg-zinc-900 border border-zinc-800 text-center text-sm font-semibold text-white focus:outline-none focus:border-emerald-500"
-                                      />
-                                    </div>
+                                    <input
+                                      type="number"
+                                      inputMode="decimal"
+                                      step="0.5"
+                                      min="0"
+                                      value={set.weight || ''}
+                                      placeholder="0"
+                                      onChange={(e) =>
+                                        updateSet(exIdx, setIdx, {
+                                          weight: parseFloat(e.target.value) || 0,
+                                        })
+                                      }
+                                      className="flex-1 min-w-0 min-h-[48px] px-2 rounded-xl bg-zinc-900 border border-zinc-800 text-center text-base font-bold text-white tabular-nums focus:outline-none focus:border-emerald-500"
+                                    />
 
-                                    <div className="col-span-3">
-                                      <input
-                                        type="number"
-                                        inputMode="numeric"
-                                        min="0"
-                                        value={set.reps || ''}
-                                        placeholder="0"
-                                        onChange={(e) =>
-                                          updateSet(exIdx, setIdx, {
-                                            reps: parseInt(e.target.value, 10) || 0,
-                                          })
-                                        }
-                                        className="w-full min-h-[44px] px-2 rounded-lg bg-zinc-900 border border-zinc-800 text-center text-sm font-semibold text-white focus:outline-none focus:border-emerald-500"
-                                      />
-                                    </div>
+                                    <input
+                                      type="number"
+                                      inputMode="numeric"
+                                      min="0"
+                                      value={set.reps || ''}
+                                      placeholder="0"
+                                      onChange={(e) =>
+                                        updateSet(exIdx, setIdx, {
+                                          reps: parseInt(e.target.value, 10) || 0,
+                                        })
+                                      }
+                                      className="flex-1 min-w-0 min-h-[48px] px-2 rounded-xl bg-zinc-900 border border-zinc-800 text-center text-base font-bold text-white tabular-nums focus:outline-none focus:border-emerald-500"
+                                    />
 
-                                    <div className="col-span-1">
-                                      <input
-                                        type="number"
-                                        inputMode="numeric"
-                                        min="0"
-                                        max="10"
-                                        value={set.rir ?? ''}
-                                        placeholder="-"
-                                        onChange={(e) =>
-                                          updateSet(exIdx, setIdx, {
-                                            rir:
-                                              e.target.value === ''
-                                                ? undefined
-                                                : parseInt(e.target.value, 10),
-                                          })
-                                        }
-                                        className="w-full min-h-[44px] px-0.5 rounded-lg bg-zinc-900 border border-zinc-800 text-center text-xs text-zinc-300 focus:outline-none focus:border-emerald-500"
-                                      />
-                                    </div>
+                                    <input
+                                      type="number"
+                                      inputMode="numeric"
+                                      min="0"
+                                      max="10"
+                                      value={set.rir ?? ''}
+                                      placeholder="-"
+                                      onChange={(e) =>
+                                        updateSet(exIdx, setIdx, {
+                                          rir:
+                                            e.target.value === ''
+                                              ? undefined
+                                              : parseInt(e.target.value, 10),
+                                        })
+                                      }
+                                      className="w-12 shrink-0 min-h-[48px] px-1 rounded-xl bg-zinc-900 border border-zinc-800 text-center text-base text-zinc-300 tabular-nums focus:outline-none focus:border-emerald-500"
+                                    />
 
-                                    <div className="col-span-2 flex justify-end">
-                                      <button
-                                        type="button"
-                                        onClick={() => toggleSetCompleted(exIdx, setIdx)}
-                                        className={`min-h-[44px] w-full rounded-lg flex items-center justify-center font-semibold transition-all ${
-                                          set.completed
-                                            ? 'bg-emerald-500 text-zinc-950 shadow-sm'
-                                            : 'bg-zinc-800 hover:bg-zinc-700 text-zinc-400'
-                                        }`}
-                                        aria-label="Seti tamamla"
-                                      >
-                                        <Check className="w-5 h-5" />
-                                      </button>
-                                    </div>
+                                    <button
+                                      type="button"
+                                      onClick={() => toggleSetCompleted(exIdx, setIdx)}
+                                      className={`w-12 min-h-[48px] shrink-0 rounded-xl flex items-center justify-center font-semibold active:scale-95 transition-all ${
+                                        set.completed
+                                          ? 'bg-emerald-500 text-zinc-950 shadow-sm'
+                                          : 'bg-zinc-800 hover:bg-zinc-700 text-zinc-400'
+                                      }`}
+                                      aria-label="Seti tamamla"
+                                    >
+                                      <Check className="w-5 h-5" />
+                                    </button>
                                   </div>
                                 </div>
                               );
